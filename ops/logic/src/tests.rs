@@ -149,6 +149,8 @@ struct State {
     /// Objects written or created in the open order, with the account that did it.
     touched: BTreeMap<String, BTreeSet<String>>,
     new: BTreeSet<String>,
+    /// Local names used in the open request, kept over every call as the kernel does.
+    local: BTreeSet<String>,
     /// A failed `order` dooms the whole order, also when the code goes on.
     doomed: Option<String>,
     /// Operations as `(account, op)`.
@@ -395,6 +397,7 @@ impl Kernel {
         }
         s.touched.clear();
         s.new.clear();
+        s.local.clear();
         s.doomed = None;
         done
     }
@@ -437,7 +440,21 @@ impl Kernel {
         if !changed.is_empty() {
             let list: Vec<Value> = changed
                 .iter()
-                .map(|id| json!({ "id": id, "deleted": false }))
+                .map(|id| {
+                    let by: Vec<&String> = touched[*id].iter().collect();
+                    let by = if by.len() == 1 {
+                        json!(by[0])
+                    } else {
+                        json!(by)
+                    };
+                    let new = self.state.borrow().new.contains(*id);
+                    let kinds = if new {
+                        json!(["create", "link"])
+                    } else {
+                        json!(["update", "link"])
+                    };
+                    json!({ "id": id, "deleted": false, "by": by, "kinds": kinds })
+                })
                 .collect();
             let mut h = self.handle("post:system", "checkCorrespondence");
             h.read_only = true;
@@ -614,8 +631,11 @@ impl Handle<'_> {
                 let id = format!("id-{}", s.next);
                 s.put(&id, t, &room, values.clone());
                 s.new.insert(id.clone());
-                let old = names.insert(op["ref"].as_str().unwrap().into(), json!(id));
-                assert!(old.is_none(), "local name used twice: {op}");
+                let local = op["ref"].as_str().unwrap().to_string();
+                if !s.local.insert(local.clone()) {
+                    return Err(kernel_error("order.duplicate_ref", json!({ "ref": local })));
+                }
+                names.insert(local, json!(id));
                 drop(s);
                 self.touch(&id);
                 self.hook("create", &id, t, None)?;
@@ -1270,7 +1290,7 @@ fn the_last_member_stays() {
 fn a_change_builds_on_the_one_before_it() {
     let k = Kernel::new();
     let id = opened(&k, &["ben", "dora"]);
-    // while ben waits to take out dora, dora takes out ben: one of them stays
+    // while the manager waits to take out dora, dora takes out ben: she stays
     let c = id.clone();
     let other: Meanwhile = Rc::new(move |s| {
         s.drop_refs(&c, "members", "ben");
@@ -1279,9 +1299,28 @@ fn a_change_builds_on_the_one_before_it() {
     k.state.borrow_mut().meanwhile.push((id.clone(), other));
     refused(&k, "post.last_member", |k| {
         k.call(
-            "ben",
+            "boss",
             "changeMembers",
             json!({ "correspondence": id, "remove": ["dora"] }),
+        )
+    });
+}
+
+#[test]
+fn whoever_is_taken_out_while_waiting_changes_nothing() {
+    let k = Kernel::new();
+    let id = opened(&k, &["ben", "dora"]);
+    let c = id.clone();
+    let other: Meanwhile = Rc::new(move |s| {
+        s.drop_refs(&c, "members", "ben");
+        s.drop_refs("ben", "memberOfCorrespondences", &c);
+    });
+    k.state.borrow_mut().meanwhile.push((id.clone(), other));
+    refused(&k, "post.not_permitted", |k| {
+        k.call(
+            "ben",
+            "changeMembers",
+            json!({ "correspondence": id, "add": ["ben"] }),
         )
     });
 }
@@ -1368,6 +1407,67 @@ fn users_write_no_correspondence_directly() {
             refused(&k, "rights.denied", |k| k.plain(account, json!([op])));
         }
     }
+}
+
+#[test]
+fn only_the_operation_makes_a_correspondence() {
+    let k = Kernel::ready();
+    // nothing else is wrong with this order: the key fits and there is a member
+    for account in ["office", "admin"] {
+        let ops = json!([
+            { "op": "create", "ref": "c", "room": "post-directory", "types": { CORRESPONDENCE: { "name": "City", "key": "city:" } } },
+            { "op": "link", "reference": "post:Correspondence.withCompany", "from": "c", "to": "city" },
+            { "op": "link", "reference": "post:Correspondence.members", "from": "c", "to": "ben" },
+        ]);
+        refused(&k, "post.only_by_operation", |k| k.plain(account, ops));
+    }
+}
+
+#[test]
+fn one_request_opens_several_and_puts_a_member_back() {
+    let k = Kernel::ready();
+    k.order_of("office", "openCorrespondence", |h| {
+        dispatch(
+            h,
+            "openCorrespondence",
+            &json!({ "withCompany": "city", "members": ["ben"] }),
+        )?;
+        dispatch(
+            h,
+            "openCorrespondence",
+            &json!({ "withCompany": "city", "topic": "Tax", "members": ["ben"] }),
+        )
+    })
+    .unwrap();
+    assert_eq!(k.all(CORRESPONDENCE).len(), 2);
+    let id = opened_first(&k);
+    k.order_of("boss", "changeMembers", |h| {
+        dispatch(
+            h,
+            "changeMembers",
+            &json!({ "correspondence": id, "add": ["dora"] }),
+        )?;
+        dispatch(
+            h,
+            "changeMembers",
+            &json!({ "correspondence": id, "remove": ["dora"] }),
+        )?;
+        dispatch(
+            h,
+            "changeMembers",
+            &json!({ "correspondence": id, "add": ["dora"] }),
+        )
+    })
+    .unwrap();
+    assert_eq!(group_members(&k, &id), ["ben", "dora"]);
+}
+
+/// The correspondence with `city` without a topic.
+fn opened_first(k: &Kernel) -> String {
+    let all = k.all(CORRESPONDENCE);
+    all.into_iter()
+        .find(|id| k.obj(id).attrs["key"] == "city:")
+        .unwrap()
 }
 
 #[test]

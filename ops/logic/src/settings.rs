@@ -23,7 +23,7 @@ pub(crate) fn need_config(host: &dyn Host) -> Result<String, String> {
 pub fn set_up(sys: &dyn Host) -> Result<Value, String> {
     if config(sys)?.is_none() {
         sys.order(
-            &json!([{ "op": "create", "ref": "config", "room": ROOM_WORK, "types": { CONFIG: {
+            &json!([{ "op": "create", "ref": local("config"), "room": ROOM_WORK, "types": { CONFIG: {
             "confirmationDays": 2, "proofDays": 10, "undoDays": 30, "retentionYears": 6
         } } }]),
         )?;

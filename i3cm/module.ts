@@ -22,7 +22,7 @@ export const profiles: ProfileDef[] = [
    * Whoever handles the post. Reads both books and the letters still to be sent, and the persons,
    * companies, accounts and groups to name a correspondent and its readers. `create` on
    * correspondences is what `openCorrespondence` asks for; an order of the caller's own that
-   * creates one fails, since only the module sets the room.
+   * creates one is refused by `checkCorrespondence`.
    */
   { name: "postOffice", rights: [
     { sign: "+", art: ["read"], types: ["post:Incoming", "post:Filing", "post:Suggestion", "post:Voided"], room: "post-in" },

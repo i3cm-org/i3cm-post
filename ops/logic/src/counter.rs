@@ -30,8 +30,8 @@ impl Book {
 /// The counter is held until the order ends and read only then, so orders that need a number of the
 /// same book and year run one after the other, and an order that fails uses up no number. The first
 /// number of a year holds the settings while it makes the counter. Take the number before the order
-/// writes anything: an order that already wrote something when it meets a counter changed by a later
-/// order is refused with `order.retry`.
+/// writes or holds anything: an order that did either and then meets a counter changed by an order
+/// begun after it is refused with `order.retry`.
 pub fn next_number(sys: &dyn Host, book: Book, year: u16) -> Result<String, String> {
     let key = format!("{}-{year}", book.key());
     let counter = || -> Result<Option<String>, String> {
@@ -58,7 +58,7 @@ pub fn next_number(sys: &dyn Host, book: Book, year: u16) -> Result<String, Stri
         }
         None => {
             sys.order(
-                &json!([{ "op": "create", "ref": format!("counter-{key}"), "room": ROOM_WORK,
+                &json!([{ "op": "create", "ref": local("counter"), "room": ROOM_WORK,
                 "types": { COUNTER: { "key": key, "last": 1 } } }]),
             )?;
             1

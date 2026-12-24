@@ -213,12 +213,13 @@ pub fn find_or_open(
     } else {
         "withPerson"
     };
+    let new = local("correspondence");
     let mut ops = vec![
-        json!({ "op": "create", "ref": "correspondence", "room": ROOM_DIRECTORY, "types": { CORRESPONDENCE: values } }),
-        json!({ "op": "link", "reference": format!("{CORRESPONDENCE}.{with}"), "from": "correspondence", "to": party.id }),
+        json!({ "op": "create", "ref": new, "room": ROOM_DIRECTORY, "types": { CORRESPONDENCE: values } }),
+        json!({ "op": "link", "reference": format!("{CORRESPONDENCE}.{with}"), "from": new, "to": party.id }),
     ];
-    ops.extend(members.iter().map(|m| link_member("correspondence", m)));
-    let id = created(&sys.order(&Value::Array(ops))?, "correspondence")?;
+    ops.extend(members.iter().map(|m| link_member(&new, m)));
+    let id = created(&sys.order(&Value::Array(ops))?, &new)?;
     Ok(Opened { id, created: true })
 }
 
@@ -242,13 +243,17 @@ pub fn change_members(host: &dyn Host, params: &Value) -> Result<Value, String> 
         Some(config) => host.may(&config, "write")?,
         None => false,
     };
-    if !manager && !belongs(sys, &host.me(), &all_ends(sys, id, "members")?)? {
-        return Err(not_permitted(
+    let permitted = |members: &[String]| -> Result<(), String> {
+        if manager || belongs(sys, &host.me(), members)? {
+            return Ok(());
+        }
+        Err(not_permitted(
             "only a member of the correspondence or the manager of the post changes its members",
             json!({ "id": id }),
             "ask a member of the correspondence or the manager of the post",
-        ));
-    }
+        ))
+    };
+    permitted(&all_ends(sys, id, "members")?)?;
     let (add, remove) = (ids_param(params, "add")?, ids_param(params, "remove")?);
     if add.is_empty() && remove.is_empty() {
         return Err(bad_params("add", "name members to add or to remove"));
@@ -263,6 +268,8 @@ pub fn change_members(host: &dyn Host, params: &Value) -> Result<Value, String> 
     // two changes at once run one after the other, each on what the one before left
     hold(sys, id)?;
     let now = all_ends(sys, id, "members")?;
+    // the caller may have been taken out while this call waited
+    permitted(&now)?;
     let add: Vec<String> = add.into_iter().filter(|m| !now.contains(m)).collect();
     let (gone, mut members): (Vec<String>, Vec<String>) =
         now.into_iter().partition(|m| remove.contains(m));
@@ -320,8 +327,9 @@ fn belongs(sys: &dyn Host, account: &str, members: &[String]) -> Result<bool, St
 
 /// Hook `onCorrespondence` (phase `after`), as `access`: a new correspondence gets its room, its
 /// group and the group's assignment there; a member linked or unlinked joins or leaves the group.
-/// Only the module's accounts and tenant administrators write correspondences, so whoever fires
-/// the hook has been checked.
+/// Members are written by `system`, after the caller was checked, and by tenant administrators. An
+/// order that creates a correspondence past the operation is refused at its end
+/// (`checkCorrespondence`), with everything this hook made for it.
 pub fn on_correspondence(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let id = params["id"].as_str().ok_or("the hook got no object")?;
     let access = host.carrier(ACCESS)?;
@@ -330,10 +338,11 @@ pub fn on_correspondence(host: &dyn Host, params: &Value) -> Result<Value, Strin
         (Some("create"), _) => build(access, id)?,
         (Some("link"), Some(member)) => {
             let (group, room) = group_of(access, id)?;
+            let new = local("membership");
             access.order(&json!([
-                { "op": "create", "ref": format!("membership-{group}-{member}"), "room": room, "types": { MEMBERSHIP: {} } },
-                { "op": "link", "reference": "base:GroupMembership.group", "from": format!("membership-{group}-{member}"), "to": group },
-                { "op": "link", "reference": "base:GroupMembership.member", "from": format!("membership-{group}-{member}"), "to": member },
+                { "op": "create", "ref": new, "room": room, "types": { MEMBERSHIP: {} } },
+                { "op": "link", "reference": "base:GroupMembership.group", "from": new, "to": group },
+                { "op": "link", "reference": "base:GroupMembership.member", "from": new, "to": member },
             ]))?;
         }
         (Some("unlink"), Some(member)) => {
@@ -358,7 +367,7 @@ fn build(access: &dyn Host, id: &str) -> Result<(), String> {
     let view = access.get(id)?;
     let name = attr_str(&view, CORRESPONDENCE, "name").unwrap_or(id);
     let letters = module_room(access, ROOM_LETTERS)?;
-    let (room, group) = (format!("room-{id}"), format!("group-{id}"));
+    let (room, group) = (local("room"), local("group"));
     let out = access.order(&json!([
         { "op": "create", "ref": room, "room": letters, "types": { "base:Room": { "name": name } } },
         { "op": "link", "reference": "base:Room.parent", "from": room, "to": letters },
@@ -366,8 +375,8 @@ fn build(access: &dyn Host, id: &str) -> Result<(), String> {
         { "op": "create", "ref": group, "room": room, "types": { GROUP: { "name": group_name(id) } } },
     ]))?;
     let (room, group) = (created(&out, &room)?, created(&out, &group)?);
-    // the kernel takes an assignment only alone in its order, with its holder
-    let assignment = format!("assignment-{id}");
+    // the kernel wants an assignment and its holder in one call
+    let assignment = local("assignment");
     access.order(&json!([
         { "op": "create", "ref": assignment, "room": room, "types": { "base:Assignment": { "profile": PROFILE } } },
         { "op": "link", "reference": "base:Assignment.holder", "from": assignment, "to": group },
@@ -398,14 +407,29 @@ fn group_of(access: &dyn Host, id: &str) -> Result<(String, String), String> {
 }
 
 /// Hook `checkCorrespondence` (phase `transaction`), as `system`: on the end state of each order a
-/// correspondence is with exactly one person or company, has a member, and its key is the one the
-/// module computes. The kernel itself keeps the key unique and lets only the module set the room.
+/// correspondence was made by the module (its `create` is a write of `system`), is with exactly one
+/// person or company, has a member, and its key is the one the module computes. The kernel itself keeps the key unique and lets only the module set the room.
 pub fn check_correspondence(sys: &dyn Host, params: &Value) -> Result<Value, String> {
     for entry in params["changed"].as_array().into_iter().flatten() {
         if entry["deleted"] == true {
             continue;
         }
         let id = entry["id"].as_str().ok_or("the hook got no object")?;
+        // `by` also names `access`, which links the room, and is then a list
+        let me = json!(sys.me());
+        let by_module =
+            entry["by"] == me || entry["by"].as_array().is_some_and(|by| by.contains(&me));
+        let is_new = entry["kinds"]
+            .as_array()
+            .is_some_and(|kinds| kinds.contains(&json!("create")));
+        if is_new && !by_module {
+            return Err(error(
+                "post.only_by_operation",
+                "only the module makes a correspondence",
+                json!({ "id": id }),
+                "call the operation openCorrespondence",
+            ));
+        }
         let view = sys.get(id)?;
         let party = match (one_ref(&view, "withPerson"), one_ref(&view, "withCompany")) {
             (Some(p), None) | (None, Some(p)) => p,

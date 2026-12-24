@@ -10,9 +10,15 @@
 //! whether it works.
 //!
 //! Orders that must not run side by side hold an object first, always in the sequence settings,
-//! then counters (`in` before `out`), so that two orders never wait for each other crosswise.
+//! then counters (`in` before `out`), so that two orders never wait for each other crosswise. For
+//! the kernel a hold is a write: whoever meets, at a later hold, an object that an order begun
+//! afterwards has changed is refused with `order.retry`; the kernel repeats a request once.
 
 use serde_json::{Map, Value, json};
+use std::sync::{
+    OnceLock,
+    atomic::{AtomicU64, Ordering},
+};
 
 mod correspondence;
 mod counter;
@@ -72,6 +78,7 @@ fn status_of(id: &str) -> u16 {
         | "post.members_missing"
         | "post.one_correspondent"
         | "post.key_reserved"
+        | "post.only_by_operation"
         | "post.too_many_groups" => 422,
         _ => 400,
     }
@@ -176,6 +183,22 @@ fn created(out: &Value, local: &str) -> Result<String, String> {
         .as_str()
         .map(String::from)
         .ok_or_else(|| format!("the order returned no {local}"))
+}
+
+/// A local name for an object an `order` creates, unique in the whole request. The kernel keeps
+/// these names across every `order` call of the operation, of its hooks and of a module that called
+/// it, so a fixed name is refused (`order.duplicate_ref`) as soon as two calls create something.
+/// Every call runs in an instance of its own with its own random number; the count is for the
+/// objects within one call.
+fn local(kind: &str) -> String {
+    static NONCE: OnceLock<u64> = OnceLock::new();
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let nonce = *NONCE.get_or_init(|| {
+        use std::hash::BuildHasher;
+        std::hash::RandomState::new().hash_one(0u8)
+    });
+    let n = COUNT.fetch_add(1, Ordering::Relaxed);
+    format!("post:{kind}:{nonce:016x}:{n}")
 }
 
 /// Lock an object until the order ends, without writing it: orders that hold the same object run

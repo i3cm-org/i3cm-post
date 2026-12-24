@@ -27,7 +27,9 @@ its own. The code has unit tests; it has not run on a kernel yet.
 
 An existing correspondence is found, not changed: `members` counts only for a new one. Without
 `members` the default members of the settings read it. They are empty after activation; the manager
-names them. Every refusal carries an error ID `post.…` and a hint with the next step.
+names them. The module's own refusals carry an error ID `post.…` and a hint with the next step;
+those of the kernel, such as `rights.denied` or `order.retry`, come through unchanged. An invited
+agent finds correspondences but cannot open one: the kernel lets it grant nothing.
 
 ## Code
 
