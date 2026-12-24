@@ -1,0 +1,71 @@
+//! The post module's code as a WebAssembly component (world `i3cm:module`): dispatches operations
+//! and hooks by name to `post-logic`, with the kernel's connection as host.
+
+wit_bindgen::generate!({ path: "../wit", world: "module" });
+
+use post_logic::Host;
+use serde_json::Value;
+
+struct Post;
+
+/// The kernel's connection of the call, or one acting as one of the module's accounts.
+enum Kernel<'a> {
+    Call(&'a Connection),
+    Carrier(Connection),
+}
+
+impl Kernel<'_> {
+    fn conn(&self) -> &Connection {
+        match self {
+            Kernel::Call(c) => c,
+            Kernel::Carrier(c) => c,
+        }
+    }
+}
+
+fn parse(text: Result<String, String>) -> Result<Value, String> {
+    serde_json::from_str(&text?).map_err(|e| e.to_string())
+}
+
+impl Host for Kernel<'_> {
+    fn me(&self) -> String {
+        self.conn().me()
+    }
+
+    fn get(&self, id: &str) -> Result<Value, String> {
+        parse(self.conn().get(id))
+    }
+
+    fn query(&self, t: &str, filter: &Value) -> Result<Value, String> {
+        parse(self.conn().query(t, &filter.to_string()))
+    }
+
+    fn ends(&self, id: &str, end: &str, offset: u32, limit: u32) -> Result<Value, String> {
+        parse(self.conn().ends(id, end, offset, limit))
+    }
+
+    fn order(&self, ops: &Value) -> Result<Value, String> {
+        parse(self.conn().order(&ops.to_string()))
+    }
+
+    fn rooms(&self) -> Result<Value, String> {
+        parse(self.conn().rooms())
+    }
+
+    fn may(&self, id: &str, art: &str) -> Result<bool, String> {
+        self.conn().may(id, art, None)
+    }
+
+    fn carrier(&self, name: &str) -> Result<Box<dyn Host + '_>, String> {
+        Ok(Box::new(Kernel::Carrier(self.conn().impersonate(name)?)))
+    }
+}
+
+impl Guest for Post {
+    fn run(conn: &Connection, op: String, params: String) -> Result<String, String> {
+        let params: Value = serde_json::from_str(&params).unwrap_or(Value::Null);
+        post_logic::dispatch(&Kernel::Call(conn), &op, &params).map(|v| v.to_string())
+    }
+}
+
+export!(Post);
