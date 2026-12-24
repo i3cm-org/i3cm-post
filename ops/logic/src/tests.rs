@@ -13,6 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 const MANIFEST: &str = include_str!("../../../i3cm/module.ts");
+mod incoming;
+
 const ROOMS: [&str; 6] = [
     "post-in",
     "post-out",
@@ -118,6 +120,15 @@ fn reference(name: &str) -> (&'static str, &'static str, &'static str) {
         "post:Correspondence.members" => ("members", "memberOfCorrespondences", "base:Carrier"),
         "post:Correspondence.room" => ("room", "correspondence", "base:Room"),
         "post:Config.defaultMembers" => ("defaultMembers", "defaultForPost", "base:Carrier"),
+        "post:Incoming.document" => ("document", "incomingLetter", "dms:Document"),
+        "post:Filing.incoming" => ("incoming", "filings", INCOMING),
+        "post:Filing.correspondence" => ("correspondence", "filings", CORRESPONDENCE),
+        "post:Filing.filedBy" => ("filedBy", "filedLetters", "base:Carrier"),
+        "post:Filing.confirmedBy" => ("confirmedBy", "confirmedLetters", "base:Carrier"),
+        "post:Filing.undoneBy" => ("undoneBy", "undoneFilings", "base:Carrier"),
+        "dms:Document.channel" => ("channel", "arrivals", "dms:Channel"),
+        "dms:Document.duplicateOf" => ("duplicateOf", "duplicates", "dms:Document"),
+        "dms:Channel.channelRoom" => ("channelRoom", "channel", "base:Room"),
         "base:Room.parent" => ("parent", "children", "base:Room"),
         "base:GroupMembership.group" => ("group", "memberships", "base:Group"),
         "base:GroupMembership.member" => ("member", "groupMemberships", "base:Carrier"),
@@ -135,6 +146,8 @@ struct Obj {
     t: String,
     attrs: Map<String, Value>,
     refs: BTreeMap<String, Vec<String>>,
+    /// Types attached to it, with their attributes.
+    more: BTreeMap<String, Map<String, Value>>,
     /// Rooms of its own; for a room its parent.
     rooms: Vec<String>,
 }
@@ -156,6 +169,10 @@ struct State {
     /// Operations as `(account, op)`.
     log: Vec<(String, Value)>,
     meanwhile: Vec<(String, Meanwhile)>,
+    /// The day in the tenant's time zone; empty: 2026-12-24.
+    today: String,
+    /// Documents `dms:alignRooms` was called for.
+    aligned: Vec<String>,
 }
 
 impl State {
@@ -165,6 +182,7 @@ impl State {
             t: t.into(),
             attrs,
             refs: BTreeMap::new(),
+            more: BTreeMap::new(),
             rooms: vec![room.into()],
         };
         self.objects.insert(id.into(), o);
@@ -464,6 +482,30 @@ impl Kernel {
                 &json!({ "phase": "transaction", "type": CORRESPONDENCE, "changed": list }),
             )?;
         }
+        let lines: Vec<Value> = touched
+            .iter()
+            .filter(|(id, _)| {
+                self.state
+                    .borrow()
+                    .objects
+                    .get(*id)
+                    .is_some_and(|o| o.t == INCOMING)
+            })
+            .map(|(id, by)| {
+                let kinds = if self.state.borrow().new.contains(id) {
+                    ["create"]
+                } else {
+                    ["update"]
+                };
+                json!({ "id": id, "deleted": false, "by": by, "kinds": kinds })
+            })
+            .collect();
+        if !lines.is_empty() {
+            let mut h = self.handle("post:system", "checkIncoming");
+            h.read_only = true;
+            let params = json!({ "phase": "transaction", "type": INCOMING, "changed": lines });
+            dispatch(&h, "checkIncoming", &params)?;
+        }
         Ok(())
     }
 
@@ -695,16 +737,69 @@ impl Handle<'_> {
                 self.touch(&id);
                 self.hook("unlink", &id, &o.t, Some((end, &target)))?;
             }
+            "place" | "remove" => {
+                let (id, room) = (id_of("id"), id_of("room"));
+                let o = self.live(&id)?;
+                self.live(&room)?;
+                let art = op["op"].as_str().unwrap();
+                for t in std::iter::once(&o.t).chain(o.more.keys()) {
+                    k.need(&self.account, art, t, std::slice::from_ref(&room))?;
+                }
+                let mut s = k.state.borrow_mut();
+                let rooms = &mut s.objects.get_mut(&id).unwrap().rooms;
+                if art == "place" {
+                    if !rooms.contains(&room) {
+                        rooms.push(room);
+                    }
+                } else if !rooms.contains(&room) {
+                    return Err(kernel_error("object.not_in_room", json!({ "id": id })));
+                } else if rooms.len() == 1 {
+                    return Err(kernel_error("object.last_room", json!({ "id": id })));
+                } else {
+                    rooms.retain(|r| *r != room);
+                }
+                drop(s);
+                self.touch(&id);
+            }
+            "attach" | "detach" => {
+                let (id, t) = (id_of("id"), op["type"].as_str().unwrap());
+                let o = self.live(&id)?;
+                let attach = op["op"] == "attach";
+                let art = if attach { "create" } else { "delete" };
+                k.need(&self.account, art, t, &o.rooms)?;
+                if attach == o.more.contains_key(t) {
+                    return Err(kernel_error("type.state", json!({ "id": id, "type": t })));
+                }
+                let mut s = k.state.borrow_mut();
+                let more = &mut s.objects.get_mut(&id).unwrap().more;
+                if attach {
+                    more.insert(t.into(), op["values"].as_object().unwrap().clone());
+                } else {
+                    more.remove(t);
+                }
+                drop(s);
+                self.touch(&id);
+            }
             "update" => {
                 let id = id_of("id");
                 let o = self.live(&id)?;
-                self.may_write(&id, &o)?;
-                let mut s = k.state.borrow_mut();
-                let attrs = &mut s.objects.get_mut(&id).unwrap().attrs;
-                for (key, v) in op["types"][&o.t].as_object().unwrap() {
-                    attrs.insert(key.clone(), v.clone());
+                for (t, values) in op["types"].as_object().unwrap() {
+                    if *t == o.t {
+                        self.may_write(&id, &o)?;
+                    } else {
+                        k.need(&self.account, "write", t, &o.rooms)?;
+                    }
+                    let mut s = k.state.borrow_mut();
+                    let x = s.objects.get_mut(&id).unwrap();
+                    let attrs = if *t == o.t {
+                        &mut x.attrs
+                    } else {
+                        x.more.get_mut(t).expect("the type is attached")
+                    };
+                    for (key, v) in values.as_object().unwrap() {
+                        attrs.insert(key.clone(), v.clone());
+                    }
                 }
-                drop(s);
                 self.touch(&id);
             }
             "delete" => {
@@ -773,11 +868,16 @@ impl Host for Handle<'_> {
         let readable = |t: &&str| {
             id == self.account || self.kernel.holds(&self.account, "read", &[t], &o.rooms)
         };
-        let parts: Vec<Value> = lineage(&o.t)
+        let mut parts: Vec<Value> = lineage(&o.t)
             .into_iter()
             .filter(readable)
             .map(|t| json!({ "type": t, "attributes": if t == o.t { json!(o.attrs) } else { json!({}) } }))
             .collect();
+        for (t, values) in &o.more {
+            if readable(&t.as_str()) {
+                parts.push(json!({ "type": t, "attributes": values }));
+            }
+        }
         let refs: Map<String, Value> = o
             .refs
             .iter()
@@ -800,7 +900,16 @@ impl Host for Handle<'_> {
 
     fn query(&self, t: &str, filter: &Value) -> Result<Value, String> {
         let want = filter["equals"].as_object().unwrap();
-        let ids = self.kernel.all(t);
+        let mut ids = self.kernel.all(t);
+        ids.extend(
+            self.kernel
+                .state
+                .borrow()
+                .objects
+                .iter()
+                .filter(|(_, o)| o.more.contains_key(t))
+                .map(|(id, _)| id.clone()),
+        );
         let hit = |id: &&String| {
             let o = self.kernel.obj(id);
             self.kernel.holds(&self.account, "read", &[t], &o.rooms)
@@ -883,6 +992,50 @@ impl Host for Handle<'_> {
             }
             None => self.kernel.holds(&self.account, art, &[&o.t], &o.rooms),
         })
+    }
+
+    fn call(&self, op: &str, params: &Value) -> Result<Value, String> {
+        assert_eq!(op, "dms:alignRooms");
+        let id = params["id"].as_str().unwrap();
+        self.get(id)?;
+        let mut s = self.kernel.state.borrow_mut();
+        s.aligned.push(id.into());
+        // the first answer leaves something over
+        Ok(match params["at"].as_u64() {
+            None => json!({ "placed": 50, "more": true, "next": { "id": id, "at": 50 } }),
+            Some(_) => json!({ "placed": 1 }),
+        })
+    }
+
+    fn room_children(&self, room: &str, limit: u32, cursor: &str) -> Result<Value, String> {
+        let ids: Vec<String> = {
+            let s = self.kernel.state.borrow();
+            let here = s.objects.iter().filter(|(id, o)| {
+                id.as_str() > cursor && o.t != "base:Room" && o.rooms.iter().any(|r| r == room)
+            });
+            here.map(|(id, _)| id.clone()).collect()
+        };
+        let ids: Vec<String> = ids
+            .into_iter()
+            .filter(|id| self.kernel.reads(&self.account, id))
+            .collect();
+        let page: Vec<Value> = ids
+            .iter()
+            .take(limit as usize)
+            .map(|id| json!({ "id": id, "types": [{ "type": self.kernel.obj(id).t, "implied": false }] }))
+            .collect();
+        let next = (ids.len() > page.len()).then(|| ids[page.len() - 1].clone());
+        Ok(json!({ "objects": page, "rooms": [], "next": next }))
+    }
+
+    fn time(&self) -> Result<Value, String> {
+        let s = self.kernel.state.borrow();
+        let today = if s.today.is_empty() {
+            "2026-12-24"
+        } else {
+            &s.today
+        };
+        Ok(json!({ "zone": "Europe/Berlin", "now": format!("{today}T08:00:00Z"), "today": today }))
     }
 
     fn carrier(&self, name: &str) -> Result<Box<dyn Host + '_>, String> {

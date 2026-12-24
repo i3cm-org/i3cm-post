@@ -90,18 +90,25 @@ fn party_param(host: &dyn Host, params: &Value) -> Result<Party, String> {
     };
     let t = if company { COMPANY } else { PERSON };
     let view = host.get(&id)?;
-    let name = if company {
-        attr_str(&view, t, "name").map(String::from)
-    } else {
-        attr_str(&view, t, "lastName").map(|last| match attr_str(&view, t, "firstName") {
-            Some(first) if !first.is_empty() => format!("{last}, {first}"),
-            _ => last.into(),
-        })
-    };
-    let name = name.ok_or_else(|| wrong_type(param, &id, t))?;
+    if attrs(&view, t).is_none() {
+        return Err(wrong_type(param, &id, t));
+    }
+    let name = name_of(&view).ok_or_else(|| wrong_type(param, &id, t))?;
     // the ID as the kernel spells it: it becomes part of the key
     let id = view["id"].as_str().ok_or("the object has no ID")?.into();
     Ok(Party { id, company, name })
+}
+
+/// The name shown of a person (`Last, First`) or a company.
+pub(crate) fn name_of(view: &Value) -> Option<String> {
+    if let Some(name) = attr_str(view, COMPANY, "name") {
+        return Some(name.into());
+    }
+    let last = attr_str(view, PERSON, "lastName")?;
+    Some(match attr_str(view, PERSON, "firstName") {
+        Some(first) if !first.is_empty() => format!("{last}, {first}"),
+        _ => last.into(),
+    })
 }
 
 fn topic_param(params: &Value) -> Result<String, String> {
@@ -144,12 +151,18 @@ pub fn open_correspondence(host: &dyn Host, params: &Value) -> Result<Value, Str
             "ask someone who handles the post (profile post:postOffice)",
         ));
     }
+    let sys = host.carrier(SYSTEM)?;
+    let opened = open_for(host, sys.as_ref(), params)?;
+    Ok(json!({ "id": opened.id, "created": opened.created }))
+}
+
+/// The correspondence that `withPerson` or `withCompany`, `topic` and `members` name, read as the
+/// caller, who has been checked.
+pub(crate) fn open_for(host: &dyn Host, sys: &dyn Host, params: &Value) -> Result<Opened, String> {
     let party = party_param(host, params)?;
     let topic = topic_param(params)?;
     let members = ids_param(params, "members")?;
-    let sys = host.carrier(SYSTEM)?;
-    let opened = find_or_open(sys.as_ref(), &party, &topic, &members)?;
-    Ok(json!({ "id": opened.id, "created": opened.created }))
+    find_or_open(sys, &party, &topic, &members)
 }
 
 /// Find the correspondence with `party` about `topic`, or make it with `members`, or with the
@@ -295,7 +308,7 @@ pub fn change_members(host: &dyn Host, params: &Value) -> Result<Value, String> 
 }
 
 /// Whether `account` is one of `members` or belongs to one, directly or through groups.
-fn belongs(sys: &dyn Host, account: &str, members: &[String]) -> Result<bool, String> {
+pub(crate) fn belongs(sys: &dyn Host, account: &str, members: &[String]) -> Result<bool, String> {
     let mut seen = vec![account.to_string()];
     let mut queue = VecDeque::from([account.to_string()]);
     while let Some(c) = queue.pop_front() {
@@ -415,14 +428,7 @@ pub fn check_correspondence(sys: &dyn Host, params: &Value) -> Result<Value, Str
             continue;
         }
         let id = entry["id"].as_str().ok_or("the hook got no object")?;
-        // `by` also names `access`, which links the room, and is then a list
-        let me = json!(sys.me());
-        let by_module =
-            entry["by"] == me || entry["by"].as_array().is_some_and(|by| by.contains(&me));
-        let is_new = entry["kinds"]
-            .as_array()
-            .is_some_and(|kinds| kinds.contains(&json!("create")));
-        if is_new && !by_module {
+        if is_foreign_create(sys, entry) {
             return Err(error(
                 "post.only_by_operation",
                 "only the module makes a correspondence",

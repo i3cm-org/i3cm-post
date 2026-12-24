@@ -1,4 +1,4 @@
-import type { ProfileDef, FilterDef, CarrierDef, OperationDef, HookDef } from "@i3cm/lib";
+import type { ProfileDef, FilterDef, CarrierDef, OperationDef, HookDef, ScheduleDef } from "@i3cm/lib";
 
 /**
  * Letters on paper: a book of incoming letters, a book of outgoing letters, and the correspondence
@@ -26,13 +26,14 @@ export const profiles: ProfileDef[] = [
    */
   { name: "postOffice", rights: [
     { sign: "+", art: ["read"], types: ["post:Incoming", "post:Filing", "post:Suggestion", "post:Voided"], room: "post-in" },
+    { sign: "+", art: ["read", "write"], types: ["tasks:Task"], room: "post-in" },
     { sign: "+", art: ["read"], types: ["post:Outgoing", "post:Proof", "post:Voided"], room: "post-out" },
     { sign: "+", art: ["read"], types: ["dms:Document", "dms:Image"], room: "post-dispatch" },
     { sign: "+", art: ["read", "create"], types: ["post:Correspondence"], room: "post-directory" },
     { sign: "+", art: ["read"], types: ["base:Person", "base:Company", "base:Carrier"], room: "root" } ] },
-  /** Reads the letters of one correspondence. Assigned only by the module, at the room of a correspondence. */
+  /** Reads the letters of one correspondence and sees the task to confirm a receipt. Assigned only by the module, at the room of a correspondence. */
   { name: "correspondent", assign: "data", rights: [
-    { sign: "+", art: ["read"], types: ["post:Correspondence", "post:Incoming", "post:Filing", "post:Outgoing", "post:Proof", "post:Voided", "dms:Document", "dms:Image"] } ] },
+    { sign: "+", art: ["read"], types: ["post:Correspondence", "post:Incoming", "post:Filing", "post:Outgoing", "post:Proof", "post:Voided", "dms:Document", "dms:Image", "tasks:Task"] } ] },
   /**
    * Sets how letters are handled. Reads the books with their history, but no letters. Whoever may
    * write the settings may change the members of every correspondence (`changeMembers`).
@@ -53,14 +54,21 @@ export const profiles: ProfileDef[] = [
     { sign: "+", art: ["read"], types: ["post:Outgoing"], room: "post-out" } ] },
   /**
    * Only for the module's account `system`: keeps the correspondences, the settings and the
-   * counters, and places a correspondence in its own room. It grants nothing. At the root it reads
+   * counters, places a correspondence in its own room, and keeps the book of incoming letters with
+   * the tasks at its lines. It grants nothing. A letter arrives in the room of any channel and moves
+   * to a correspondence, so documents are read, placed and removed from the root down. At the root it reads
    * whom a correspondence is with, who its members are and to which groups the caller belongs.
    */
   { name: "keeper", assign: "account",
     selfService: "held only by the module's account, which acts in operations that check the caller first and in hooks",
     rights: [
     { sign: "+", art: ["read", "create", "write"], types: ["post:Correspondence"], room: "post-directory" },
+    { sign: "+", art: ["read", "create", "write"], types: ["post:Incoming", "post:Filing", "post:Voided"], room: "post-in" },
+    { sign: "+", art: ["read", "create", "write", "delete"], types: ["tasks:Task"], room: "post-in" },
     { sign: "+", art: ["place"], types: ["post:Correspondence"], room: "post-letters" },
+    { sign: "+", art: ["place", "remove"], types: ["post:Incoming", "post:Filing", "post:Suggestion", "post:Voided", "tasks:Task", "tasks:Open"], room: "post-letters" },
+    { sign: "+", art: ["read", "place", "remove"], types: ["dms:Document", "dms:Image"], room: "root" },
+    { sign: "+", art: ["read"], types: ["dms:Channel", "post:PostChannel"], room: "root" },
     { sign: "+", art: ["read", "create", "write"], types: ["post:Config", "post:Counter"], room: "post-work" },
     { sign: "+", art: ["read"], types: ["base:Person", "base:Company", "base:Carrier", "base:GroupMembership", "base:Room"], room: "root" } ] },
   /**
@@ -74,7 +82,7 @@ export const profiles: ProfileDef[] = [
     { sign: "+", art: ["read", "write"], types: ["post:Correspondence"], room: "post-directory" },
     { sign: "+", art: ["create"], types: ["base:Room"], room: "post-letters" },
     { sign: "+", art: ["grant", "read"], types: ["base:Group", "base:GroupMembership", "base:Assignment"], room: "post-letters" },
-    { sign: "+", art: ["read"], types: ["post:Correspondence", "post:Incoming", "post:Filing", "post:Outgoing", "post:Proof", "post:Voided", "dms:Document", "dms:Image"], room: "post-letters" },
+    { sign: "+", art: ["read"], types: ["post:Correspondence", "post:Incoming", "post:Filing", "post:Outgoing", "post:Proof", "post:Voided", "dms:Document", "dms:Image", "tasks:Task"], room: "post-letters" },
     { sign: "+", art: ["read"], types: ["base:Carrier", "base:Room"], room: "root" } ] },
 ];
 
@@ -100,15 +108,32 @@ export const placements = [
  * - `changeMembers {correspondence, add?, remove?}` for the members of the correspondence and for
  *   whoever may write the settings (`manager`); answers `{members}`. Only on a person's own request,
  *   because it decides who reads letters.
+ * - `noteLetter {from, receivedOn?, subject?, note?}` enters a letter that is not scanned; answers
+ *   `{id, number}`.
+ * - `fileLetter {incoming, correspondence | withPerson | withCompany, topic?, members?}` moves a
+ *   letter to a correspondence, opened if need be; answers `{correspondence, opened, unconfirmed}`.
+ * - `confirmReceipt {incoming}` for the members of the correspondence.
+ * - `undoFiling {incoming, reason}` takes the letter back: members always, `postOffice` within
+ *   `undoDays`.
+ * - `voidLetter {incoming, reason}` marks a line entered by mistake.
+ * - `takeIn` (every minute): a line for each new document in a post channel.
  * Hook handlers:
  * - `onCorrespondence`: the room, the group and its assignment for a new correspondence; the
  *   memberships follow `members`.
  * - `checkCorrespondence`: the rules on the end state of each order.
+ * - `checkIncoming`: the same for the lines of the book of incoming letters.
  * - `setUp`: the settings with their defaults.
  */
 export const operations: OperationDef[] = [
   { name: "openCorrespondence", impersonates: ["system"] },
   { name: "changeMembers", impersonates: ["system"], humanOnly: true },
+  { name: "noteLetter", impersonates: ["system"] },
+  { name: "fileLetter", impersonates: ["system"] },
+  { name: "confirmReceipt", impersonates: ["system"], humanOnly: true },
+  { name: "undoFiling", impersonates: ["system"] },
+  { name: "voidLetter", impersonates: ["system"] },
+  { name: "takeIn" },
+  { name: "checkIncoming", hookOnly: true },
   { name: "onCorrespondence", impersonates: ["access"], hookOnly: true },
   { name: "checkCorrespondence", hookOnly: true },
   { name: "setUp", hookOnly: true },
@@ -118,7 +143,12 @@ export const hooks: HookDef[] = [
   { type: "post:Correspondence", on: "link", end: "members", phase: "after", op: "onCorrespondence" },
   { type: "post:Correspondence", on: "unlink", end: "members", phase: "after", op: "onCorrespondence" },
   { type: "post:Correspondence", phase: "transaction", on: ["create", "attach", "update", "link", "unlink"], op: "checkCorrespondence" },
+  { type: "post:Incoming", phase: "transaction", on: ["create", "attach", "update", "link", "unlink"], op: "checkIncoming" },
   { on: "activate", op: "setUp" },
+];
+
+export const schedules: ScheduleDef[] = [
+  { op: "takeIn", rrule: "FREQ=MINUTELY" },
 ];
 
 export const filters: Record<string, FilterDef> = {

@@ -49,7 +49,7 @@ pub fn next_number(sys: &dyn Host, book: Book, year: u16) -> Result<String, Stri
         Some(id) => {
             hold(sys, &id)?;
             let last = attrs(&sys.get(&id)?, COUNTER)
-                .and_then(|a| a["last"].as_u64())
+                .and_then(|a| a.get("last")?.as_u64())
                 .ok_or("the counter has no last number")?;
             sys.order(
                 &json!([{ "op": "update", "id": id, "types": { COUNTER: { "last": last + 1 } } }]),

@@ -22,6 +22,7 @@ use std::sync::{
 
 mod correspondence;
 mod counter;
+mod incoming;
 mod settings;
 #[cfg(test)]
 mod tests;
@@ -31,6 +32,10 @@ pub use correspondence::{
     on_correspondence, open_correspondence,
 };
 pub use counter::{Book, next_number};
+pub use incoming::{
+    FILING, INCOMING, MAX_LINES, check_incoming, confirm_receipt, file_letter, note_letter,
+    take_in, undo_filing, void_letter,
+};
 pub use settings::set_up;
 
 /// The module's account that keeps correspondences, settings and counters.
@@ -64,6 +69,12 @@ pub trait Host {
     fn rooms(&self) -> Result<Value, String>;
     /// May the handle's identity do `art` (`write`, `read@ns:Type`, `create@ns:Type`, …) on `id`?
     fn may(&self, id: &str, art: &str) -> Result<bool, String>;
+    /// An operation of another module (`ns:op`), in the same order and identity.
+    fn call(&self, op: &str, params: &Value) -> Result<Value, String>;
+    /// What lies directly in a room: `{objects: [{id, types}], next}`.
+    fn room_children(&self, room: &str, limit: u32, cursor: &str) -> Result<Value, String>;
+    /// `{now, today}`: now in UTC and the day in the tenant's time zone.
+    fn time(&self) -> Result<Value, String>;
     /// A handle acting as one of the module's accounts.
     fn carrier(&self, name: &str) -> Result<Box<dyn Host + '_>, String>;
 }
@@ -72,13 +83,15 @@ pub trait Host {
 fn status_of(id: &str) -> u16 {
     match id {
         "post.not_permitted" => 404,
-        "post.not_set_up" | "post.group_missing" => 409,
+        "post.not_set_up" | "post.group_missing" | "post.wrong_state" | "post.closed"
+        | "post.too_late" | "post.channel_gone" => 409,
         "post.no_default_members"
         | "post.last_member"
         | "post.members_missing"
         | "post.one_correspondent"
         | "post.key_reserved"
         | "post.only_by_operation"
+        | "post.filing_mismatch"
         | "post.too_many_groups" => 422,
         _ => 400,
     }
@@ -114,6 +127,13 @@ pub fn dispatch(host: &dyn Host, op: &str, params: &Value) -> Result<Value, Stri
         "changeMembers" => change_members(host, params),
         "onCorrespondence" => on_correspondence(host, params),
         "checkCorrespondence" => check_correspondence(host, params),
+        "takeIn" => take_in(host),
+        "noteLetter" => note_letter(host, params),
+        "fileLetter" => file_letter(host, params),
+        "confirmReceipt" => confirm_receipt(host, params),
+        "undoFiling" => undo_filing(host, params),
+        "voidLetter" => void_letter(host, params),
+        "checkIncoming" => check_incoming(host, params),
         "setUp" => set_up(host),
         other => Err(error(
             "post.unknown_operation",
@@ -122,6 +142,17 @@ pub fn dispatch(host: &dyn Host, op: &str, params: &Value) -> Result<Value, Stri
             "call one of the operations the module declares",
         )),
     }
+}
+
+/// Whether an entry of a transaction hook is an object made past the module's operations. `by` is
+/// one account or, when several wrote the object in the order, a list.
+fn is_foreign_create(sys: &dyn Host, entry: &Value) -> bool {
+    let me = json!(sys.me());
+    let ours = entry["by"] == me || entry["by"].as_array().is_some_and(|by| by.contains(&me));
+    let new = entry["kinds"]
+        .as_array()
+        .is_some_and(|kinds| kinds.contains(&json!("create")));
+    new && !ours
 }
 
 // ---------- reading ----------

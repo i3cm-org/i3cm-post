@@ -13,10 +13,9 @@ correspondence with each person or company.
 It needs the modules `tasks` and `dms`, and kernel 0.13.
 
 **State:** work in progress, nothing is released. The module holds the types, profiles, rooms,
-filters and views, and the code for correspondences: opening one with its room, its group and its
-readers, changing the readers, the settings, and the counters behind the numbers of the books.
-Nothing files, sends or scans letters yet, so the books stay empty and the module is of no use on
-its own. The code has unit tests; it has not run on a kernel yet.
+filters and views, the code for correspondences (opening one with its room, its group and its
+readers, changing the readers, the settings, the counters behind the numbers) and the code for the
+book of incoming letters. Nothing sends letters yet. The code has unit tests; it has not run on a kernel yet.
 
 ## Operations
 
@@ -25,11 +24,33 @@ its own. The code has unit tests; it has not run on a kernel yet.
 | `openCorrespondence` | `withPerson` or `withCompany`, `topic?`, `members?` | profile `postOffice` | `{id, created}` |
 | `changeMembers` | `correspondence`, `add?`, `remove?` | members of the correspondence and profile `manager`; only a person | `{members}` |
 
+| `noteLetter` | `from`, `receivedOn?`, `subject?`, `note?` | profile `postOffice` | `{id, number}` |
+| `fileLetter` | `incoming`, and `correspondence` or what `openCorrespondence` takes | profile `postOffice` | `{correspondence, opened, unconfirmed}` |
+| `confirmReceipt` | `incoming` | members of the correspondence; only a person | `{state}` |
+| `undoFiling` | `incoming`, `reason` | members of the correspondence; profile `postOffice` within `undoDays` | `{state}` |
+| `voidLetter` | `incoming`, `reason` | profile `postOffice` | `{state}` |
+
 An existing correspondence is found, not changed: `members` counts only for a new one. Without
 `members` the default members of the settings read it. They are empty after activation; the manager
 names them. The module's own refusals carry an error ID `post.…` and a hint with the next step;
 those of the kernel, such as `rights.denied` or `order.retry`, come through unchanged. An invited
 agent finds correspondences but cannot open one: the kernel lets it grant nothing.
+
+## Incoming letters
+
+Attach `post:PostChannel` with the day `from` to a channel of `dms` to make it a post channel. Every
+minute the schedule `takeIn` gives each new document there a line, at most 20 in one run; parts of
+archives and duplicates get none. A letter counts as received on the day the line is made. Whoever
+files letters also needs to read them where they arrive: name them as readers of the channel.
+
+A line carries one task at a time: file the letter (role `post:postOffice`), or confirm its receipt
+(role `post:correspondent`) when the correspondence or the line asks for it. Filing moves the letter
+from the room of the channel to the room of the correspondence, so whoever filed it no longer reads
+it there. Undoing a filing brings it back; both steps stay in the book.
+
+**Who else reads the letters.** A right at the root room acts in every room below it. Whoever holds
+`dms:reader` or `dms:clerk` at the root reads the letters of every correspondence. Give wide reading
+rights at rooms that hold no correspondences, and at the root only to administrators.
 
 ## Code
 

@@ -56,6 +56,18 @@ impl Host for Kernel<'_> {
         self.conn().may(id, art, None)
     }
 
+    fn call(&self, op: &str, params: &Value) -> Result<Value, String> {
+        parse(self.conn().call(op, &params.to_string()))
+    }
+
+    fn room_children(&self, room: &str, limit: u32, cursor: &str) -> Result<Value, String> {
+        parse(self.conn().room_children(room, limit, cursor))
+    }
+
+    fn time(&self) -> Result<Value, String> {
+        parse(self.conn().tenant_time("{}"))
+    }
+
     fn carrier(&self, name: &str) -> Result<Box<dyn Host + '_>, String> {
         Ok(Box::new(Kernel::Carrier(self.conn().impersonate(name)?)))
     }

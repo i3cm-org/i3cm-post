@@ -1,0 +1,598 @@
+//! The book of incoming letters: lines for scans, filing a letter to a correspondence, confirming
+//! its receipt, undoing a filing, and voiding a line.
+//!
+//! The letter lies in the room of its channel until it is filed and in the room of the
+//! correspondence afterwards. The line always stays in `post-in` and lies in the room of the
+//! correspondence as well while the letter is filed there. Every change of a line holds it first
+//! and reads it afterwards, so two people never file the same letter twice.
+
+use super::*;
+use crate::correspondence::{self, belongs};
+
+pub const INCOMING: &str = "post:Incoming";
+pub const FILING: &str = "post:Filing";
+const VOIDED: &str = "post:Voided";
+const POST_CHANNEL: &str = "post:PostChannel";
+const DOCUMENT: &str = "dms:Document";
+const TASK: &str = "tasks:Task";
+const ROOM_IN: &str = "post-in";
+/// Whoever files letters; the role of the task "file".
+const ROLE_OFFICE: &str = "post:postOffice";
+/// The members of the correspondence; the role of the task "confirm".
+const ROLE_CORRESPONDENT: &str = "post:correspondent";
+/// Lines one run of `takeIn` makes; the next run goes on.
+pub const MAX_LINES: usize = 20;
+/// Objects of one channel a run looks through.
+const MAX_SEEN: usize = 1000;
+const MAX_TEXT: usize = 500;
+
+// ---------- parameters and permission ----------
+
+fn id_param<'a>(params: &'a Value, name: &str) -> Result<&'a str, String> {
+    params[name]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| bad_params(name, "give the ID of an object"))
+}
+
+/// Text without surplus white space; an empty one counts as missing.
+fn text_param(params: &Value, name: &str) -> Result<Option<String>, String> {
+    let text = match &params[name] {
+        Value::Null => return Ok(None),
+        Value::String(s) => s.split_whitespace().collect::<Vec<_>>().join(" "),
+        _ => return Err(bad_params(name, "give a text")),
+    };
+    if text.chars().count() > MAX_TEXT {
+        return Err(bad_params(name, "give at most 500 characters"));
+    }
+    Ok(Some(text).filter(|t| !t.is_empty()))
+}
+
+fn needed(params: &Value, name: &str) -> Result<String, String> {
+    text_param(params, name)?.ok_or_else(|| bad_params(name, "give a text"))
+}
+
+/// Whether the caller handles the post: whoever may open correspondences may file into them.
+fn is_office(host: &dyn Host) -> Result<bool, String> {
+    let directory = module_room(host, ROOM_DIRECTORY)?;
+    host.may(&directory, "create@post:Correspondence")
+}
+
+fn need_office(host: &dyn Host) -> Result<(), String> {
+    if is_office(host)? {
+        return Ok(());
+    }
+    Err(error(
+        "post.not_permitted",
+        "only whoever handles the post does this",
+        json!({}),
+        "ask the tenant administrator for the profile post:postOffice",
+    ))
+}
+
+// ---------- reading a line ----------
+
+/// The line `id`, which the caller must be able to read.
+fn need_line(host: &dyn Host, id: &str) -> Result<(), String> {
+    match attrs(&host.get(id)?, INCOMING) {
+        Some(_) => Ok(()),
+        None => Err(wrong_type("incoming", id, INCOMING)),
+    }
+}
+
+/// The line as the order before this one left it.
+fn held(sys: &dyn Host, id: &str) -> Result<Value, String> {
+    hold(sys, id)?;
+    sys.get(id)
+}
+
+fn wrong_state(id: &str, view: &Value, hint: &str) -> String {
+    error(
+        "post.wrong_state",
+        "the letter is not in a state that allows this",
+        json!({ "id": id, "state": attr_str(view, INCOMING, "state") }),
+        hint,
+    )
+}
+
+fn state_is(view: &Value, states: &[&str]) -> bool {
+    attr_str(view, INCOMING, "state").is_some_and(|s| states.contains(&s))
+}
+
+/// The filing that has not been undone: its ID and what it holds.
+fn open_filing(sys: &dyn Host, line: &str) -> Result<Option<(String, Value)>, String> {
+    for id in all_ends(sys, line, "filings")? {
+        let view = sys.get(&id)?;
+        if attr_str(&view, FILING, "undoneAt").is_none() {
+            return Ok(Some((id, view)));
+        }
+    }
+    Ok(None)
+}
+
+fn need_filing(sys: &dyn Host, line: &str) -> Result<(String, Value, String), String> {
+    let (filing, view) = open_filing(sys, line)?.ok_or("a filed letter has no filing")?;
+    let correspondence =
+        one_ref(&view, "correspondence").ok_or("a filing names no correspondence")?;
+    Ok((filing, view, correspondence))
+}
+
+fn room_of(sys: &dyn Host, correspondence: &str) -> Result<String, String> {
+    one_ref(&sys.get(correspondence)?, "room")
+        .ok_or_else(|| "the correspondence has no room".into())
+}
+
+fn lies_in(view: &Value, room: &str) -> bool {
+    view["rooms"]
+        .as_array()
+        .is_some_and(|r| r.iter().any(|x| x == room))
+}
+
+/// The room where the letters of the document's channel arrive.
+fn channel_room(sys: &dyn Host, document: &Value) -> Result<Option<String>, String> {
+    match one_ref(document, "channel") {
+        Some(channel) => Ok(one_ref(&sys.get(&channel)?, "channelRoom")),
+        None => Ok(None),
+    }
+}
+
+// ---------- the task at a line ----------
+
+/// A line carries at most one task: whatever is to be done with the letter next.
+enum Todo {
+    File,
+    Confirm,
+    Nothing,
+}
+
+/// The operations that bring the task of a line in step.
+fn task(id: &str, view: &Value, todo: Todo) -> Vec<Value> {
+    let number = attr_str(view, INCOMING, "number").unwrap_or_default();
+    let has = attrs(view, TASK).is_some();
+    let (what, role) = match todo {
+        Todo::File => ("File letter", ROLE_OFFICE),
+        Todo::Confirm => ("Confirm receipt of letter", ROLE_CORRESPONDENT),
+        Todo::Nothing => {
+            return if has {
+                vec![json!({ "op": "detach", "id": id, "type": TASK })]
+            } else {
+                vec![]
+            };
+        }
+    };
+    let values = json!({ "subject": format!("{what} {number}"), "status": "open", "role": role });
+    vec![if has {
+        json!({ "op": "update", "id": id, "types": { TASK: values } })
+    } else {
+        json!({ "op": "attach", "id": id, "type": TASK, "values": values })
+    }]
+}
+
+// ---------- scans ----------
+
+/// Schedule `takeIn`, as `system`: a line for every document in a post channel that has none yet.
+/// Parts of archives and duplicates get none. A letter counts as received on the day it was
+/// delivered to the channel. A document already filed has left the room of the channel, so only
+/// letters still waiting are looked through.
+pub fn take_in(sys: &dyn Host) -> Result<Value, String> {
+    let today = Clock::read(sys)?.today;
+    let mut waiting = vec![];
+    for channel in find(sys, POST_CHANNEL, json!({}))? {
+        let view = sys.get(&channel)?;
+        let Some(room) = one_ref(&view, "channelRoom") else {
+            continue;
+        };
+        let from = attr_str(&view, POST_CHANNEL, "from").unwrap_or_default();
+        if from > today.as_str() {
+            continue;
+        }
+        let mut cursor = String::new();
+        let mut seen = 0;
+        while waiting.len() < MAX_LINES && seen < MAX_SEEN {
+            let page = sys.room_children(&room, PAGE, &cursor)?;
+            for object in page["objects"].as_array().into_iter().flatten() {
+                seen += 1;
+                let id = object["id"].as_str().ok_or("an object without ID")?;
+                let is_document = object["types"]
+                    .as_array()
+                    .is_some_and(|t| t.iter().any(|t| t == DOCUMENT || t["type"] == DOCUMENT));
+                if is_document && is_letter(&sys.get(id)?, &channel) {
+                    waiting.push(id.to_string());
+                }
+            }
+            match page["next"].as_str() {
+                Some(next) => cursor = next.into(),
+                None => break,
+            }
+        }
+    }
+    waiting.truncate(MAX_LINES);
+    for document in &waiting {
+        let number = next_number(sys, Book::Incoming, year(&today)?)?;
+        let title = attr_str(&sys.get(document)?, DOCUMENT, "title").map(String::from);
+        let line = new_line(
+            sys,
+            json!({ "number": number, "receivedOn": today, "subject": title, "state": "unfiled" }),
+            Some(document),
+        )?;
+        sys.order(&Value::Array(task(&line, &sys.get(&line)?, Todo::File)))?;
+    }
+    Ok(json!({ "lines": waiting.len() }))
+}
+
+/// A letter of `channel` that has no line yet.
+fn is_letter(view: &Value, channel: &str) -> bool {
+    one_ref(view, "channel").as_deref() == Some(channel)
+        && one_ref(view, "incomingLetter").is_none()
+        && one_ref(view, "container").is_none()
+        && one_ref(view, "duplicateOf").is_none()
+}
+
+fn new_line(sys: &dyn Host, mut values: Value, document: Option<&str>) -> Result<String, String> {
+    if let Some(v) = values.as_object_mut() {
+        v.retain(|_, x| !x.is_null());
+    }
+    let new = local("incoming");
+    let mut ops =
+        vec![json!({ "op": "create", "ref": new, "room": ROOM_IN, "types": { INCOMING: values } })];
+    if let Some(d) = document {
+        ops.push(
+            json!({ "op": "link", "reference": "post:Incoming.document", "from": new, "to": d }),
+        );
+    }
+    created(&sys.order(&Value::Array(ops))?, &new)
+}
+
+/// Operation `noteLetter`: a line for a letter that is not scanned. Nothing is left to do with it.
+pub fn note_letter(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    need_office(host)?;
+    let from = needed(params, "from")?;
+    let (subject, note) = (text_param(params, "subject")?, text_param(params, "note")?);
+    let sys = host.carrier(SYSTEM)?;
+    let sys = sys.as_ref();
+    let today = Clock::read(sys)?.today;
+    let received = match text_param(params, "receivedOn")? {
+        Some(day) => {
+            days(&day).ok_or_else(|| bad_params("receivedOn", "give a day as YYYY-MM-DD"))?;
+            if day > today {
+                return Err(bad_params(
+                    "receivedOn",
+                    "give a day that is not in the future",
+                ));
+            }
+            day
+        }
+        None => today,
+    };
+    let number = next_number(sys, Book::Incoming, year(&received)?)?;
+    let values = json!({ "number": number, "receivedOn": received, "partyText": from,
+        "subject": subject, "note": note, "state": "noted" });
+    let id = new_line(sys, values, None)?;
+    Ok(json!({ "id": id, "number": number }))
+}
+
+// ---------- filing ----------
+
+/// Operation `fileLetter`: the letter goes to the correspondence named, or to the one with the
+/// person or company named, which is opened if there is none. With it goes the right to read it:
+/// whoever handles the post keeps the line, its members read the letter.
+pub fn file_letter(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    need_office(host)?;
+    let id = id_param(params, "incoming")?;
+    need_line(host, id)?;
+    let sys = host.carrier(SYSTEM)?;
+    let sys = sys.as_ref();
+    // before anything is opened for a letter someone else has filed meanwhile
+    let line = held(sys, id)?;
+    if !state_is(&line, &["unfiled"]) {
+        return Err(wrong_state(
+            id,
+            &line,
+            "undo the filing first, then file the letter again",
+        ));
+    }
+    let clock = Clock::read(sys)?;
+    let (correspondence, opened) = match &params["correspondence"] {
+        Value::Null => {
+            let o = correspondence::open_for(host, sys, params)?;
+            (o.id, o.created)
+        }
+        _ => (id_param(params, "correspondence")?.to_string(), false),
+    };
+    let target = sys.get(&correspondence)?;
+    if attrs(&target, CORRESPONDENCE).is_none() {
+        return Err(wrong_type(
+            "correspondence",
+            &correspondence,
+            CORRESPONDENCE,
+        ));
+    }
+    if attr_str(&target, CORRESPONDENCE, "closedOn").is_some_and(|d| d <= clock.today.as_str()) {
+        return Err(error(
+            "post.closed",
+            "the correspondence is closed and takes no new letters",
+            json!({ "id": correspondence }),
+            "name another correspondence, or ask the manager of the post to open it again",
+        ));
+    }
+
+    let asked = |view: &Value, t: &str| {
+        attrs(view, t).and_then(|a| a.get("confirmReceipt")?.as_bool()) == Some(true)
+    };
+    let confirm = asked(&line, INCOMING) || asked(&target, CORRESPONDENCE);
+    let room = one_ref(&target, "room").ok_or("the correspondence has no room")?;
+
+    let new = local("filing");
+    let link = |end: &str, to: &str| json!({ "op": "link", "reference": format!("{FILING}.{end}"), "from": new, "to": to });
+    let mut ops = vec![
+        json!({ "op": "create", "ref": new, "room": ROOM_IN, "types": { FILING: { "filedAt": clock.now } } }),
+        link("incoming", id),
+        link("correspondence", &correspondence),
+        link("filedBy", &host.me()),
+        json!({ "op": "update", "id": id, "types": { INCOMING: {
+            "state": if confirm { "unconfirmed" } else { "filed" },
+            "partyText": party_name(sys, &target)?,
+        } } }),
+        json!({ "op": "place", "id": id, "room": room }),
+    ];
+    ops.extend(task(
+        id,
+        &line,
+        if confirm {
+            Todo::Confirm
+        } else {
+            Todo::Nothing
+        },
+    ));
+    sys.order(&Value::Array(ops))?;
+    if let Some(document) = one_ref(&line, "document") {
+        let view = sys.get(&document)?;
+        let from = channel_room(sys, &view)?;
+        relocate(sys, &document, &view, from.as_deref(), &room)?;
+    }
+    Ok(json!({ "correspondence": correspondence, "opened": opened, "unconfirmed": confirm }))
+}
+
+/// The correspondent's name without the topic.
+fn party_name(sys: &dyn Host, correspondence: &Value) -> Result<String, String> {
+    let party = one_ref(correspondence, "withPerson")
+        .or_else(|| one_ref(correspondence, "withCompany"))
+        .ok_or("the correspondence is with nobody")?;
+    correspondence::name_of(&sys.get(&party)?).ok_or_else(|| "the correspondent has no name".into())
+}
+
+/// Takes a letter from one room to another; other rooms it lies in stay. The images and parts that
+/// `dms` keeps beside it follow.
+fn relocate(
+    sys: &dyn Host,
+    document: &str,
+    view: &Value,
+    from: Option<&str>,
+    to: &str,
+) -> Result<(), String> {
+    let mut ops = vec![];
+    if !lies_in(view, to) {
+        ops.push(json!({ "op": "place", "id": document, "room": to }));
+    }
+    if let Some(from) = from.filter(|f| lies_in(view, f)) {
+        ops.push(json!({ "op": "remove", "id": document, "room": from }));
+    }
+    if ops.is_empty() {
+        return Ok(());
+    }
+    sys.order(&Value::Array(ops))?;
+    let mut next = json!({ "id": document });
+    loop {
+        let done = sys.call("dms:alignRooms", &next)?;
+        if done["more"] != true {
+            return Ok(());
+        }
+        next = done["next"].clone();
+    }
+}
+
+/// Operation `confirmReceipt`: a member of the correspondence has the letter. One is enough.
+pub fn confirm_receipt(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    let id = id_param(params, "incoming")?;
+    need_line(host, id)?;
+    let sys = host.carrier(SYSTEM)?;
+    let sys = sys.as_ref();
+    let line = held(sys, id)?;
+    if !state_is(&line, &["unconfirmed"]) {
+        return Err(wrong_state(
+            id,
+            &line,
+            "only a letter that waits for a confirmation is confirmed",
+        ));
+    }
+    let (filing, _, correspondence) = need_filing(sys, id)?;
+    if !belongs(sys, &host.me(), &all_ends(sys, &correspondence, "members")?)? {
+        return Err(error(
+            "post.not_permitted",
+            "only a member of the correspondence confirms the receipt",
+            json!({ "id": id }),
+            "ask a member of the correspondence",
+        ));
+    }
+    let mut ops = vec![
+        json!({ "op": "update", "id": filing, "types": { FILING: { "confirmedAt": Clock::read(sys)?.now } } }),
+        json!({ "op": "link", "reference": "post:Filing.confirmedBy", "from": filing, "to": host.me() }),
+        json!({ "op": "update", "id": id, "types": { INCOMING: { "state": "filed" } } }),
+    ];
+    ops.extend(task(id, &line, Todo::Nothing));
+    sys.order(&Value::Array(ops))?;
+    Ok(json!({ "state": "filed" }))
+}
+
+/// Operation `undoFiling`: the letter goes back to the incoming letters. A member of the
+/// correspondence may always do it; whoever handles the post only in the days the settings name,
+/// or they could make any old letter readable for themselves again.
+pub fn undo_filing(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    let id = id_param(params, "incoming")?;
+    need_line(host, id)?;
+    let reason = needed(params, "reason")?;
+    let sys = host.carrier(SYSTEM)?;
+    let sys = sys.as_ref();
+    let line = held(sys, id)?;
+    if !state_is(&line, &["unconfirmed", "filed"]) {
+        return Err(wrong_state(id, &line, "only a filed letter goes back"));
+    }
+    let clock = Clock::read(sys)?;
+    let (filing, view, correspondence) = need_filing(sys, id)?;
+    if !belongs(sys, &host.me(), &all_ends(sys, &correspondence, "members")?)? {
+        need_office(host)?;
+        let config = sys.get(&settings::need_config(sys)?)?;
+        let limit = attrs(&config, CONFIG)
+            .and_then(|a| a.get("undoDays")?.as_i64())
+            .ok_or("the settings name no undoDays")?;
+        let filed = attr_str(&view, FILING, "filedAt")
+            .and_then(days)
+            .ok_or("the filing has no date")?;
+        if days(&clock.now).ok_or("the kernel gave no time")? - filed > limit {
+            return Err(error(
+                "post.too_late",
+                "the letter was filed too long ago for whoever handles the post to take it back",
+                json!({ "id": id, "days": limit }),
+                "ask a member of the correspondence to give the letter back",
+            ));
+        }
+    }
+    let room = room_of(sys, &correspondence)?;
+    if let Some(document) = one_ref(&line, "document") {
+        let letter = sys.get(&document)?;
+        let back = channel_room(sys, &letter)?.ok_or_else(|| {
+            error(
+                "post.channel_gone",
+                "the channel the letter came from has no room any more",
+                json!({ "id": id }),
+                "ask the tenant administrator to restore the channel",
+            )
+        })?;
+        relocate(sys, &document, &letter, Some(&room), &back)?;
+    }
+    let mut ops = vec![
+        json!({ "op": "update", "id": filing, "types": { FILING: { "undoneAt": clock.now, "undoneReason": reason } } }),
+        json!({ "op": "link", "reference": "post:Filing.undoneBy", "from": filing, "to": host.me() }),
+        json!({ "op": "update", "id": id, "types": { INCOMING: { "state": "unfiled" } } }),
+        json!({ "op": "remove", "id": id, "room": room }),
+    ];
+    ops.extend(task(id, &line, Todo::File));
+    sys.order(&Value::Array(ops))?;
+    Ok(json!({ "state": "unfiled" }))
+}
+
+/// Operation `voidLetter`: a line entered by mistake. It stays in the book with its number.
+pub fn void_letter(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    need_office(host)?;
+    let id = id_param(params, "incoming")?;
+    need_line(host, id)?;
+    let reason = needed(params, "reason")?;
+    let sys = host.carrier(SYSTEM)?;
+    let sys = sys.as_ref();
+    let line = held(sys, id)?;
+    if !state_is(&line, &["unfiled", "noted"]) {
+        return Err(wrong_state(id, &line, "undo the filing first"));
+    }
+    let mut ops = vec![
+        json!({ "op": "attach", "id": id, "type": VOIDED,
+            "values": { "voidedReason": reason, "voidedAt": Clock::read(sys)?.now } }),
+        json!({ "op": "update", "id": id, "types": { INCOMING: { "state": "voided" } } }),
+    ];
+    ops.extend(task(id, &line, Todo::Nothing));
+    sys.order(&Value::Array(ops))?;
+    Ok(json!({ "state": "voided" }))
+}
+
+/// Hook `checkIncoming` (phase `transaction`), as `system`: only the module makes a line, and at
+/// most one filing is not undone, exactly when the state says the letter is filed.
+pub fn check_incoming(sys: &dyn Host, params: &Value) -> Result<Value, String> {
+    for entry in params["changed"].as_array().into_iter().flatten() {
+        if entry["deleted"] == true {
+            continue;
+        }
+        let id = entry["id"].as_str().ok_or("the hook got no object")?;
+        if is_foreign_create(sys, entry) {
+            return Err(error(
+                "post.only_by_operation",
+                "only the module enters a letter in the book",
+                json!({ "id": id }),
+                "call the operation noteLetter, or deliver the scan to a post channel",
+            ));
+        }
+        let mut open = 0;
+        for f in all_ends(sys, id, "filings")? {
+            open += usize::from(attr_str(&sys.get(&f)?, FILING, "undoneAt").is_none());
+        }
+        let filed = state_is(&sys.get(id)?, &["unconfirmed", "filed"]);
+        if open != usize::from(filed) {
+            return Err(error(
+                "post.filing_mismatch",
+                "the state of the letter does not fit its filings",
+                json!({ "id": id, "filings": open }),
+                "file and take back letters with fileLetter and undoFiling",
+            ));
+        }
+    }
+    Ok(json!({}))
+}
+
+// ---------- time ----------
+
+struct Clock {
+    /// Now, RFC 3339 in UTC.
+    now: String,
+    /// The day in the tenant's time zone.
+    today: String,
+}
+
+impl Clock {
+    fn read(host: &dyn Host) -> Result<Self, String> {
+        let t = host.time()?;
+        let part = |k: &str| {
+            t[k].as_str()
+                .map(String::from)
+                .ok_or("the kernel gave no time")
+        };
+        Ok(Clock {
+            now: part("now")?,
+            today: part("today")?,
+        })
+    }
+}
+
+fn year(day: &str) -> Result<u16, String> {
+    day.get(..4)
+        .and_then(|y| y.parse().ok())
+        .ok_or_else(|| "a day without a year".into())
+}
+
+/// The number of a day (`YYYY-MM-DD`, a time behind it is ignored), to count the days between two.
+pub(crate) fn days(day: &str) -> Option<i64> {
+    let d = day.get(..10)?.as_bytes();
+    if d[4] != b'-' || d[7] != b'-' {
+        return None;
+    }
+    let n = |r: std::ops::Range<usize>| day.get(r)?.parse::<u32>().ok().map(i64::from);
+    let (y, m, d) = (n(0..4)?, n(5..7)?, n(8..10)?);
+    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    let length = [
+        31,
+        if leap { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    if y < 1 || !(1..=12).contains(&m) || !(1..=length[m as usize - 1]).contains(&d) {
+        return None;
+    }
+    let before = y - 1;
+    let of_year: i64 = length[..m as usize - 1].iter().sum();
+    Some(before * 365 + before / 4 - before / 100 + before / 400 + of_year + d)
+}

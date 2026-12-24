@@ -1,0 +1,349 @@
+//! The book of incoming letters: from the scan to the correspondence and back.
+
+use super::*;
+use crate::incoming::days;
+
+const DOCUMENT: &str = "dms:Document";
+const TASK: &str = "tasks:Task";
+
+/// `ready`, with a post channel `scans` that `office` reads, and `ben` and `dora` to file to.
+fn office() -> Kernel {
+    let k = Kernel::ready();
+    {
+        let mut s = k.state.borrow_mut();
+        s.put("scan-room", "base:Room", "root", json!({ "name": "scans" }));
+        s.put("scans", "dms:Channel", "root", json!({ "name": "scans" }));
+        s.link("dms:Channel.channelRoom", "scans", "scan-room");
+        let from = json!({ "from": "2026-12-01" });
+        let more = &mut s.objects.get_mut("scans").unwrap().more;
+        more.insert("post:PostChannel".into(), from.as_object().unwrap().clone());
+    }
+    k
+}
+
+fn scan(k: &Kernel, id: &str) {
+    let mut s = k.state.borrow_mut();
+    s.put(
+        id,
+        DOCUMENT,
+        "scan-room",
+        json!({ "title": format!("Scan {id}") }),
+    );
+    s.link("dms:Document.channel", id, "scans");
+}
+
+fn take_in(k: &Kernel) -> u64 {
+    let r = k.order_of("post:system", "takeIn", |h| {
+        dispatch(h, "takeIn", &json!({}))
+    });
+    r.unwrap()["lines"].as_u64().unwrap()
+}
+
+/// The line of a scan taken in.
+fn line(k: &Kernel, document: &str) -> String {
+    scan(k, document);
+    assert_eq!(take_in(k), 1);
+    k.refs(document, "incomingLetter").remove(0)
+}
+
+fn state(k: &Kernel, line: &str) -> String {
+    k.obj(line).attrs["state"].as_str().unwrap().into()
+}
+
+/// The role of the task a line carries.
+fn role(k: &Kernel, line: &str) -> Option<String> {
+    let o = k.obj(line);
+    Some(o.more.get(TASK)?["role"].as_str().unwrap().into())
+}
+
+fn file(k: &Kernel, line: &str) -> Result<Value, String> {
+    let to = json!({ "incoming": line, "withCompany": "city", "members": ["ben", "dora"] });
+    k.call("office", "fileLetter", to)
+}
+
+fn undo(k: &Kernel, account: &str, line: &str) -> Result<Value, String> {
+    let params = json!({ "incoming": line, "reason": "not ours" });
+    k.call(account, "undoFiling", params)
+}
+
+#[test]
+fn a_scan_gets_one_line() {
+    let k = office();
+    scan(&k, "a");
+    scan(&k, "b");
+    assert_eq!(take_in(&k), 2);
+    assert_eq!(take_in(&k), 0);
+    let a = k.obj(&k.refs("a", "incomingLetter")[0]);
+    assert_eq!(a.attrs["number"], "E-2026-0001");
+    assert_eq!(a.attrs["receivedOn"], "2026-12-24");
+    assert_eq!(a.attrs["subject"], "Scan a");
+    assert_eq!(a.attrs["state"], "unfiled");
+    assert_eq!(a.rooms, ["post-in"]);
+    assert_eq!(a.more[TASK]["role"], "post:postOffice");
+    assert_eq!(
+        k.obj(&k.refs("b", "incomingLetter")[0]).attrs["number"],
+        "E-2026-0002"
+    );
+}
+
+#[test]
+fn what_is_no_letter_gets_no_line() {
+    let k = office();
+    scan(&k, "first");
+    scan(&k, "second");
+    k.state
+        .borrow_mut()
+        .link("dms:Document.duplicateOf", "second", "first");
+    // lies in the room but came another way
+    k.state
+        .borrow_mut()
+        .put("other", DOCUMENT, "scan-room", json!({ "title": "x" }));
+    assert_eq!(take_in(&k), 1);
+    assert!(k.refs("second", "incomingLetter").is_empty());
+    assert!(k.refs("other", "incomingLetter").is_empty());
+}
+
+#[test]
+fn a_channel_counts_from_its_day_on() {
+    let k = office();
+    scan(&k, "a");
+    k.state.borrow_mut().today = "2026-11-30".into();
+    assert_eq!(take_in(&k), 0);
+}
+
+#[test]
+fn many_scans_take_several_runs() {
+    let k = office();
+    for i in 0..MAX_LINES + 3 {
+        scan(&k, &format!("doc-{i:03}"));
+    }
+    assert_eq!(take_in(&k), MAX_LINES as u64);
+    assert_eq!(take_in(&k), 3);
+    assert_eq!(take_in(&k), 0);
+}
+
+#[test]
+fn filing_moves_the_letter_and_the_right_to_read_it() {
+    let k = office();
+    let id = line(&k, "a");
+    let r = file(&k, &id).unwrap();
+    assert_eq!(
+        (&r["opened"], &r["unconfirmed"]),
+        (&json!(true), &json!(false))
+    );
+    let room = k
+        .refs(r["correspondence"].as_str().unwrap(), "room")
+        .remove(0);
+    assert_eq!(k.obj("a").rooms, std::slice::from_ref(&room));
+    assert_eq!(k.obj(&id).rooms, ["post-in".to_string(), room]);
+    assert_eq!(k.obj(&id).attrs["partyText"], "Building Authority");
+    assert_eq!((state(&k, &id).as_str(), role(&k, &id)), ("filed", None));
+    assert!(k.reads("ben", "a") && k.reads("ben", &id));
+    // the post office keeps the line, not the letter
+    assert!(k.reads("office", &id) && !k.reads("office", "a") && !k.reads("boss", "a"));
+    // loose images follow, in as many calls as it takes
+    assert_eq!(k.state.borrow().aligned, ["a", "a"]);
+    let filing = k.refs(&id, "filings").remove(0);
+    assert_eq!(k.refs(&filing, "filedBy"), ["office"]);
+    // nothing is taken in a second time
+    assert_eq!(take_in(&k), 0);
+}
+
+#[test]
+fn a_letter_is_filed_once() {
+    let k = office();
+    let id = line(&k, "a");
+    file(&k, &id).unwrap();
+    refused(&k, "post.wrong_state", |k| file(k, &id));
+}
+
+#[test]
+fn two_people_file_the_same_letter() {
+    let k = office();
+    let id = line(&k, "a");
+    let l = id.clone();
+    let other: Meanwhile = Rc::new(move |s| {
+        let o = s.objects.get_mut(&l).unwrap();
+        o.attrs.insert("state".into(), json!("filed"));
+    });
+    k.state.borrow_mut().meanwhile.push((id.clone(), other));
+    refused(&k, "post.wrong_state", |k| file(k, &id));
+    assert!(k.all(CORRESPONDENCE).is_empty());
+}
+
+#[test]
+fn a_closed_correspondence_takes_no_letters() {
+    let k = office();
+    let c = opened(&k, &["ben"]);
+    let id = line(&k, "a");
+    let to = json!({ "incoming": id, "correspondence": c });
+    for (day, closed) in [("2026-12-24", true), ("2026-12-25", false)] {
+        let mut s = k.state.borrow_mut();
+        let o = s.objects.get_mut(&c).unwrap();
+        o.attrs.insert("closedOn".into(), json!(day));
+        drop(s);
+        if closed {
+            refused(&k, "post.closed", |k| {
+                k.call("office", "fileLetter", to.clone())
+            });
+        } else {
+            k.call("office", "fileLetter", to.clone()).unwrap();
+        }
+    }
+}
+
+#[test]
+fn only_a_member_confirms() {
+    let k = office();
+    let c = opened(&k, &["ben", "readers"]);
+    let mut s = k.state.borrow_mut();
+    let o = s.objects.get_mut(&c).unwrap();
+    o.attrs.insert("confirmReceipt".into(), json!(true));
+    drop(s);
+    let id = line(&k, "a");
+    let to = json!({ "incoming": id, "correspondence": c });
+    let r = k.call("office", "fileLetter", to).unwrap();
+    assert_eq!(r["unconfirmed"], true);
+    assert_eq!(role(&k, &id).as_deref(), Some("post:correspondent"));
+    let confirm = |who: &str| k.call(who, "confirmReceipt", json!({ "incoming": id }));
+    refused(&k, "post.not_permitted", |_| confirm("office"));
+    refused(&k, "object.not_found", |_| confirm("nobody"));
+    confirm("rita").unwrap();
+    assert_eq!((state(&k, &id).as_str(), role(&k, &id)), ("filed", None));
+    let filing = k.refs(&id, "filings").remove(0);
+    assert_eq!(k.refs(&filing, "confirmedBy"), ["rita"]);
+    refused(&k, "post.wrong_state", |_| confirm("ben"));
+}
+
+#[test]
+fn undoing_brings_the_letter_back_and_keeps_the_trace() {
+    let k = office();
+    let id = line(&k, "a");
+    file(&k, &id).unwrap();
+    undo(&k, "dora", &id).unwrap();
+    assert_eq!(k.obj("a").rooms, ["scan-room"]);
+    assert_eq!(k.obj(&id).rooms, ["post-in"]);
+    assert!(!k.reads("ben", "a") && !k.reads("ben", &id));
+    assert_eq!(state(&k, &id), "unfiled");
+    assert_eq!(role(&k, &id).as_deref(), Some("post:postOffice"));
+    // filed again, both steps stay in the book, and no second line appears
+    assert_eq!(take_in(&k), 0);
+    file(&k, &id).unwrap();
+    let filings = k.refs(&id, "filings");
+    assert_eq!(filings.len(), 2);
+    let undone = filings
+        .iter()
+        .filter(|f| k.obj(f).attrs.contains_key("undoneAt"));
+    assert_eq!(undone.count(), 1);
+}
+
+#[test]
+fn the_post_office_undoes_only_for_a_while() {
+    let k = office();
+    let id = line(&k, "a");
+    file(&k, &id).unwrap();
+    k.state.borrow_mut().today = "2027-01-24".into();
+    refused(&k, "post.too_late", |k| undo(k, "office", &id));
+    refused(&k, "post.not_permitted", |k| undo(k, "boss", &id));
+    k.state.borrow_mut().today = "2027-01-23".into();
+    undo(&k, "office", &id).unwrap();
+    file(&k, &id).unwrap();
+    k.state.borrow_mut().today = "2030-01-01".into();
+    undo(&k, "ben", &id).unwrap();
+}
+
+#[test]
+fn a_letter_without_a_scan_is_only_noted() {
+    let k = office();
+    let params =
+        json!({ "from": " Court  House ", "note": "personal", "receivedOn": "2026-12-23" });
+    let r = k.call("office", "noteLetter", params).unwrap();
+    assert_eq!(r["number"], "E-2026-0001");
+    let id = r["id"].as_str().unwrap();
+    assert_eq!(k.obj(id).attrs["partyText"], "Court House");
+    assert_eq!((state(&k, id).as_str(), role(&k, id)), ("noted", None));
+    for (from, day) in [
+        ("", "2026-12-23"),
+        ("x", "2026-12-25"),
+        ("x", "2026-02-30"),
+        ("x", "soon"),
+    ] {
+        refused(&k, "post.bad_params", |k| {
+            k.call(
+                "office",
+                "noteLetter",
+                json!({ "from": from, "receivedOn": day }),
+            )
+        });
+    }
+    refused(&k, "post.not_permitted", |k| {
+        k.call("boss", "noteLetter", json!({ "from": "x" }))
+    });
+}
+
+#[test]
+fn a_line_entered_by_mistake_stays_in_the_book() {
+    let k = office();
+    let id = line(&k, "a");
+    let void = |k: &Kernel| {
+        k.call(
+            "office",
+            "voidLetter",
+            json!({ "incoming": id, "reason": "blank" }),
+        )
+    };
+    void(&k).unwrap();
+    assert_eq!((state(&k, &id).as_str(), role(&k, &id)), ("voided", None));
+    assert_eq!(k.obj(&id).more["post:Voided"]["voidedReason"], "blank");
+    assert_eq!(take_in(&k), 0);
+    refused(&k, "post.wrong_state", void);
+    refused(&k, "post.wrong_state", |k| file(k, &id));
+}
+
+#[test]
+fn the_book_keeps_its_rules_past_the_operations() {
+    let k = office();
+    let id = line(&k, "a");
+    refused(&k, "post.filing_mismatch", |k| {
+        let values = json!({ INCOMING: { "state": "filed" } });
+        k.plain(
+            "admin",
+            json!([{ "op": "update", "id": id, "types": values }]),
+        )
+    });
+    refused(&k, "post.only_by_operation", |k| {
+        let values = json!({ INCOMING: { "number": "E-1", "state": "noted" } });
+        k.plain(
+            "admin",
+            json!([{ "op": "create", "ref": "x", "room": "post-in", "types": values }]),
+        )
+    });
+    // nobody but the module writes lines
+    refused(&k, "rights.denied", |k| {
+        let values = json!({ INCOMING: { "note": "x" } });
+        k.plain(
+            "office",
+            json!([{ "op": "update", "id": id, "types": values }]),
+        )
+    });
+}
+
+#[test]
+fn days_are_counted_across_leap_years() {
+    let between = |a: &str, b: &str| days(b).unwrap() - days(a).unwrap();
+    assert_eq!(between("2027-12-31", "2028-01-01"), 1);
+    assert_eq!(between("2028-02-28", "2028-03-01T10:00:00Z"), 2);
+    assert_eq!(between("2027-02-28", "2027-03-01"), 1);
+    assert_eq!(between("2000-01-01", "2100-01-01"), 36525);
+    for bad in [
+        "",
+        "2027-02-29",
+        "2027-13-01",
+        "2027-00-10",
+        "27-01-01",
+        "2027/01/01",
+        "äöüäöü",
+    ] {
+        assert_eq!(days(bad), None, "{bad}");
+    }
+}
