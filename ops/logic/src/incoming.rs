@@ -13,6 +13,7 @@ use crate::outgoing::OUTGOING;
 pub const INCOMING: &str = "post:Incoming";
 pub const FILING: &str = "post:Filing";
 pub(crate) const VOIDED: &str = "post:Voided";
+const SUGGESTION: &str = "post:Suggestion";
 pub(crate) const DOCUMENT: &str = "dms:Document";
 pub(crate) const TASK: &str = "tasks:Task";
 const ROOM_IN: &str = "post-in";
@@ -29,6 +30,7 @@ pub const MAX_LINES: usize = 20;
 const TASK_PEOPLE: [&str; 3] = ["assignees", "editor", "escalateTo"];
 /// The end that names what a task is about.
 const TASK_ABOUT: [&str; 1] = ["concerns"];
+const SUGGESTION_ENDS: [&str; 2] = ["suggestedCorrespondence", "suggestedConcerns"];
 pub(crate) const MAX_TEXT: usize = 500;
 
 // ---------- parameters and permission ----------
@@ -195,24 +197,35 @@ fn task(id: &str, view: &Value, todo: Todo) -> Vec<Value> {
 
 /// Unlinks the people named at the task a line carries.
 pub(crate) fn released(id: &str) -> Vec<Value> {
-    emptied(id, &TASK_PEOPLE)
+    emptied(id, TASK, &TASK_PEOPLE)
 }
 
 /// Takes the task off a line, its ends first: the kernel detaches no type whose ends are still
 /// linked.
 pub(crate) fn taken_off(id: &str) -> Vec<Value> {
     let mut ops = released(id);
-    ops.extend(emptied(id, &TASK_ABOUT));
+    ops.extend(emptied(id, TASK, &TASK_ABOUT));
     ops.push(json!({ "op": "detach", "id": id, "type": TASK }));
     ops
 }
 
-/// Empties ends of the task, also those that look empty: the view names nothing the module cannot
+/// Takes the suggestion off a line, if it carries one: once a letter is filed or voided, nobody
+/// reads what was suggested.
+fn suggestion_off(id: &str, view: &Value) -> Vec<Value> {
+    if attrs(view, SUGGESTION).is_none() {
+        return vec![];
+    }
+    let mut ops = emptied(id, SUGGESTION, &SUGGESTION_ENDS);
+    ops.push(json!({ "op": "detach", "id": id, "type": SUGGESTION }));
+    ops
+}
+
+/// Empties ends of a type at the line, also those that look empty: the view names nothing the module cannot
 /// read, and unlinking an empty end changes nothing. The reference is named because another type at
 /// the line may have an end of the same name.
-fn emptied(id: &str, ends: &[&str]) -> Vec<Value> {
+fn emptied(id: &str, t: &str, ends: &[&str]) -> Vec<Value> {
     ends.iter()
-        .map(|end| json!({ "op": "unlink", "id": id, "end": end, "reference": format!("{TASK}.{end}") }))
+        .map(|end| json!({ "op": "unlink", "id": id, "end": end, "reference": format!("{t}.{end}") }))
         .collect()
 }
 
@@ -470,7 +483,8 @@ fn file_to(
 
     let new = local("filing");
     let link = |end: &str, to: &str| json!({ "op": "link", "reference": format!("{FILING}.{end}"), "from": new, "to": to });
-    let mut ops = vec![
+    let mut ops = suggestion_off(id, line);
+    ops.extend([
         json!({ "op": "create", "ref": new, "room": ROOM_IN, "types": { FILING: { "filedAt": clock.now } } }),
         link("incoming", id),
         link("correspondence", correspondence),
@@ -480,7 +494,7 @@ fn file_to(
             "partyText": party_name(sys, &target)?,
         } } }),
         json!({ "op": "place", "id": id, "room": room }),
-    ];
+    ]);
     let mut todo = if confirm {
         Todo::Confirm
     } else {
@@ -813,6 +827,7 @@ pub fn void_letter(host: &dyn Host, params: &Value) -> Result<Value, String> {
             "values": { "voidedReason": reason, "voidedAt": Clock::read(sys)?.now } }),
         json!({ "op": "update", "id": id, "types": { INCOMING: { "state": "voided" } } }),
     ];
+    ops.extend(suggestion_off(id, &line));
     ops.extend(task(id, &line, Todo::Nothing));
     sys.order(&Value::Array(ops))?;
     Ok(json!({ "state": "voided" }))
@@ -843,7 +858,8 @@ pub fn guard_line(host: &dyn Host, params: &Value) -> Result<Value, String> {
 }
 
 /// Hook `checkIncoming` (phase `transaction`), as `system`: only the module makes a line, and at
-/// most one filing is not undone, exactly when the state says the letter is filed.
+/// most one filing is not undone, exactly when the state says the letter is filed. A suggestion lies
+/// only at a letter nobody has filed.
 pub fn check_incoming(sys: &dyn Host, params: &Value) -> Result<Value, String> {
     for entry in params["changed"].as_array().into_iter().flatten() {
         if entry["deleted"] == true {
@@ -872,6 +888,7 @@ pub fn check_incoming(sys: &dyn Host, params: &Value) -> Result<Value, String> {
                 "file and take back letters with fileLetter and undoFiling",
             ));
         }
+        check_suggestion(id, &line, only_ours(sys, entry))?;
         // here the placement rules have been applied
         if let Some(document) = one_ref(&line, "document").filter(|_| filed)
             && let Some(room) = still_in_channel(sys, &document)?
@@ -880,6 +897,49 @@ pub fn check_incoming(sys: &dyn Host, params: &Value) -> Result<Value, String> {
         }
     }
     Ok(json!({}))
+}
+
+/// Whether nobody but the module wrote the object of an entry in the order.
+fn only_ours(sys: &dyn Host, entry: &Value) -> bool {
+    let me = json!(sys.me());
+    match entry["by"].as_array() {
+        Some(by) => by.iter().all(|x| *x == me),
+        None => entry["by"] == me,
+    }
+}
+
+/// What an agent or a person suggests is data they write themselves, so its form is checked here.
+/// The module's own orders pass with a suggestion that has lost its correspondence meanwhile.
+fn check_suggestion(id: &str, line: &Value, ours: bool) -> Result<(), String> {
+    let Some(suggestion) = attrs(line, SUGGESTION) else {
+        return Ok(());
+    };
+    if !state_is(line, &["unfiled"]) {
+        return Err(wrong_state(
+            id,
+            line,
+            "suggest only for letters nobody has filed; the filter post:toSuggest finds them",
+        ));
+    }
+    if ours {
+        return Ok(());
+    }
+    let text = |key: &str| suggestion.get(key).and_then(Value::as_str).unwrap_or("");
+    for key in ["suggestedName", "suggestedAddress", "reason"] {
+        if text(key).chars().count() > MAX_TEXT {
+            return Err(bad_params(key, "give at most 500 characters"));
+        }
+    }
+    let named = !text("suggestedName").trim().is_empty();
+    if !named && one_ref(line, "suggestedCorrespondence").is_none() {
+        return Err(error(
+            "post.empty_suggestion",
+            "the suggestion does not say where the letter belongs",
+            json!({ "id": id }),
+            "link suggestedCorrespondence in the same order, or give suggestedName for a sender not known yet",
+        ));
+    }
+    Ok(())
 }
 
 // ---------- time ----------

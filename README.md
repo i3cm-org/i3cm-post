@@ -81,6 +81,25 @@ post office reads the note, so a confidential correspondence takes none. A close
 takes back what was sent from it. Undoing the filing makes the
 letter `sent` again.
 
+### Suggestions
+
+An agent with the profile `suggester` finds its work with the filter `@post:toSuggest`: letters nobody
+has filed, whose text is there and that carry no suggestion. It reads the scan and the names of the
+correspondences, and attaches `post:Suggestion` to the line in an order of its own:
+
+```json
+{"ops": [
+  {"op": "attach", "id": "<line>", "type": "post:Suggestion", "values": {"reason": "same file number"}},
+  {"op": "link", "reference": "post:Suggestion.suggestedCorrespondence", "from": "<line>", "to": "<correspondence>"}
+]}
+```
+
+For a sender not known yet it gives `suggestedName` and `suggestedAddress` in place of the link. A
+suggestion files nothing. The post office accepts one by calling `fileLetter` with the correspondence
+it has seen in the suggestion, so a suggestion changed in the meantime sends no letter elsewhere.
+Filing or voiding a line takes the suggestion off. The agent does not read a letter that has been
+filed, but it reads the whole book of incoming letters, with senders, subjects and filings.
+
 ## Outgoing letters
 
 A letter for `submit`:

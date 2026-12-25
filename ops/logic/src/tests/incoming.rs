@@ -539,3 +539,100 @@ fn the_post_office_corrects_a_line() {
         change("office", "confirmReceipt", json!(true))
     });
 }
+
+/// `office`, with the agent `helper` that suggests filings.
+fn with_agent() -> Kernel {
+    let k = office();
+    let helper = json!({ "login": "helper" });
+    let mut s = k.state.borrow_mut();
+    s.put("helper", "base:AgentAccount", "root", helper);
+    s.put("case", "dunning:Reminder", "root", json!({}));
+    drop(s);
+    k.assign("helper", "post:suggester");
+    k
+}
+
+fn suggest(k: &Kernel, line: &str, values: Value, to: Option<&str>) -> Result<Value, String> {
+    let mut ops =
+        vec![json!({ "op": "attach", "id": line, "type": "post:Suggestion", "values": values })];
+    ops.extend(to.map(|c| {
+        json!({ "op": "link", "reference": "post:Suggestion.suggestedCorrespondence", "from": line, "to": c })
+    }));
+    k.plain("helper", Value::Array(ops))
+}
+
+fn suggested(k: &Kernel, line: &str) -> bool {
+    k.obj(line).more.contains_key("post:Suggestion")
+}
+
+#[test]
+fn an_agent_suggests_and_the_office_files() {
+    let k = with_agent();
+    let c = opened(&k, &["ben"]);
+    let id = line(&k, "a");
+    assert!(k.reads("helper", "a") && k.reads("helper", &id) && k.reads("helper", &c));
+    suggest(&k, &id, json!({ "reason": "same file number" }), Some(&c)).unwrap();
+    // an end the module cannot read into is emptied all the same
+    let mut s = k.state.borrow_mut();
+    s.link("post:Suggestion.suggestedConcerns", &id, "case");
+    drop(s);
+    assert_eq!(state(&k, &id), "unfiled");
+    let to = json!({ "incoming": id, "correspondence": c });
+    refused(&k, "post.not_permitted", |k| {
+        k.call("helper", "fileLetter", to.clone())
+    });
+    k.call("office", "fileLetter", to).unwrap();
+    assert!(!suggested(&k, &id));
+    assert!(k.refs(&c, "suggestions").is_empty() && k.refs("case", "letterSuggestions").is_empty());
+    // the agent keeps the line, not the letter
+    assert!(!k.reads("helper", "a"));
+}
+
+#[test]
+fn a_suggestion_needs_an_open_letter_and_a_place() {
+    let k = with_agent();
+    let id = line(&k, "a");
+    refused(&k, "post.empty_suggestion", |k| {
+        suggest(k, &id, json!({ "suggestedName": " ", "reason": "?" }), None)
+    });
+    refused(&k, "post.bad_params", |k| {
+        suggest(k, &id, json!({ "suggestedName": "x".repeat(501) }), None)
+    });
+    suggest(&k, &id, json!({ "suggestedName": "New Sender Ltd" }), None).unwrap();
+    // the office works on with a suggestion at the line
+    let day = json!({ "incoming": id, "receivedOn": "2026-12-23" });
+    k.call("office", "correctLine", day).unwrap();
+    assert!(suggested(&k, &id));
+    file(&k, &id).unwrap();
+    assert!(!suggested(&k, &id));
+    refused(&k, "post.wrong_state", |k| {
+        suggest(k, &id, json!({ "suggestedName": "Too Late Ltd" }), None)
+    });
+    // taken back, the letter is open again
+    undo(&k, "office", &id).unwrap();
+    suggest(&k, &id, json!({ "suggestedName": "New Sender Ltd" }), None).unwrap();
+}
+
+#[test]
+fn voiding_takes_the_suggestion_off() {
+    let k = with_agent();
+    let id = line(&k, "a");
+    suggest(&k, &id, json!({ "suggestedName": "Advertising" }), None).unwrap();
+    let why = json!({ "incoming": id, "reason": "blank page" });
+    k.call("office", "voidLetter", why).unwrap();
+    assert!(!suggested(&k, &id));
+}
+
+#[test]
+fn a_suggestion_that_lost_its_correspondence_stops_nothing() {
+    let k = with_agent();
+    let c = opened(&k, &["ben"]);
+    let id = line(&k, "a");
+    suggest(&k, &id, json!({}), Some(&c)).unwrap();
+    let mut s = k.state.borrow_mut();
+    s.drop_refs(&id, "suggestedCorrespondence", &c);
+    s.drop_refs(&c, "suggestions", &id);
+    drop(s);
+    let day = json!({ "incoming": id, "receivedOn": "2026-12-23" });
+    k.call("office", "correctLine", day).unwrap();
+}

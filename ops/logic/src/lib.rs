@@ -106,6 +106,7 @@ fn status_of(id: &str) -> u16 {
         | "post.key_reserved"
         | "post.only_by_operation"
         | "post.filing_mismatch"
+        | "post.empty_suggestion"
         | "post.line_reserved"
         | "post.no_content"
         | "post.topic_taken"

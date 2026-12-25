@@ -161,7 +161,10 @@ export class PostChannel {
   from!: LocalDate;
 }
 
-/** A proposal where an incoming letter belongs, by an agent or a person. Taken off when it is filed. */
+/**
+ * A proposal where an incoming letter belongs, by an agent or a person: a correspondence or, for a
+ * sender not known yet, a name. Only at a letter nobody has filed; taken off when it is filed or voided.
+ */
 @ns("post") @requires(Incoming) @noFreeze @movesWithHost
 export class Suggestion {
   suggestedCorrespondence?: Ref<Correspondence, "suggestions">;

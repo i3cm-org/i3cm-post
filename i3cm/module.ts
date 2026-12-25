@@ -55,10 +55,14 @@ export const profiles: ProfileDef[] = [
   /** For the account of a scanner: delivers into the post channels and reads nothing. */
   { name: "scanner", assign: "account", rights: [
     { sign: "+", art: ["create"], types: ["dms:Document"], room: "post-scans" } ] },
-  /** For agents: reads the book of incoming letters and the names of the correspondences, and proposes where a letter belongs. */
+  /**
+   * For agents: reads the scans not filed yet, the lines of the book of incoming letters and the
+   * names of the correspondences, and proposes where a letter belongs. Files nothing.
+   */
   { name: "suggester", assign: "account", rights: [
-    { sign: "+", art: ["read"], types: ["post:Incoming", "post:Filing"], room: "post-in" },
-    { sign: "+", art: ["read", "create", "write"], types: ["post:Suggestion"], room: "post-in" },
+    { sign: "+", art: ["read"], types: ["dms:Document", "dms:Image"], room: "post-scans" },
+    { sign: "+", art: ["read"], types: ["post:Incoming"], room: "post-in" },
+    { sign: "+", art: ["read", "create", "write", "delete"], types: ["post:Suggestion"], room: "post-in" },
     { sign: "+", art: ["read"], types: ["post:Correspondence"], room: "post-directory" } ] },
   /**
    * For everyone who hands in letters. `create` at `post-dispatch`, where no line ever lies, is what
@@ -88,6 +92,7 @@ export const profiles: ProfileDef[] = [
     { sign: "+", art: ["read", "create", "write"], types: ["post:Correspondence"], room: "post-directory" },
     { sign: "+", art: ["read", "create", "write"], types: ["post:Incoming", "post:Filing", "post:Voided"], room: "post-in" },
     { sign: "+", art: ["read", "create", "write", "delete"], types: ["tasks:Task"], room: "post-in" },
+    { sign: "+", art: ["read", "write", "delete"], types: ["post:Suggestion"], room: "post-in" },
     { sign: "+", art: ["place"], types: ["post:Correspondence"], room: "post-letters" },
     { sign: "+", art: ["place", "remove"], types: ["post:Incoming", "tasks:Task"], room: "post-letters" },
     { sign: "+", art: ["read", "create", "write", "delete"], types: ["post:Outgoing", "post:Proof", "post:Voided", "tasks:Task"], room: "post-out" },
@@ -177,7 +182,7 @@ export const placements = [
  * - `checkCorrespondence`: the rules on the end state of each order.
  * - `guardChannel`: only `createChannel` makes a post channel.
  * - `guardLine`: number, sender, state, scan and `returnOf` of a line are written by the module only.
- * - `checkIncoming`: the same for the lines of the book of incoming letters.
+ * - `checkIncoming`: the same for the lines of the book of incoming letters, and the form of a suggestion.
  * - `guardOutgoing`, `checkOutgoing`: the same for the book of outgoing letters.
  * - `setUp`: the settings with their defaults.
  */
@@ -257,6 +262,8 @@ export const filters: Record<string, FilterDef> = {
   toTakeIn: { type: "dms:Document", where: "_createdAt >= channel.from and incomingLetter.empty() and container.empty() and duplicateOf.empty()" },
   /** Letters nobody has filed yet. */
   unfiled: { type: "post:Incoming", where: "state = 'unfiled'" },
+  /** Letters to suggest a filing for: not filed, their text is there, and nothing is suggested yet. */
+  toSuggest: { type: "post:Incoming", where: "state = 'unfiled' and document._texts.md.exists() and suggestedCorrespondence.empty() and suggestedName.empty()" },
   /** Filed letters whose receipt nobody has confirmed yet. */
   unconfirmed: { type: "post:Incoming", where: "state = 'unconfirmed'" },
   /** Sent letters and filed proofs not frozen yet that no work holds open any more. */

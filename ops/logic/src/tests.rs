@@ -124,6 +124,12 @@ fn reference(name: &str) -> (&'static str, &'static str, &'static str) {
         "post:Config.defaultMembers" => ("defaultMembers", "defaultForPost", "base:Carrier"),
         "post:Incoming.document" => ("document", "incomingLetter", "dms:Document"),
         "post:Incoming.returnOf" => ("returnOf", "returns", OUTGOING),
+        "post:Suggestion.suggestedCorrespondence" => {
+            ("suggestedCorrespondence", "suggestions", CORRESPONDENCE)
+        }
+        "post:Suggestion.suggestedConcerns" => {
+            ("suggestedConcerns", "letterSuggestions", "dunning:Reminder")
+        }
         "post:Filing.incoming" => ("incoming", "filings", INCOMING),
         "post:Filing.correspondence" => ("correspondence", "filings", CORRESPONDENCE),
         "post:Filing.filedBy" => ("filedBy", "filedLetters", "base:Carrier"),
@@ -836,7 +842,14 @@ impl Handle<'_> {
                     ));
                 }
                 self.hooks("before", "link", &from, &a.t, Some((end, &to)), op)?;
-                self.may_write(&from, &a)?;
+                // the end of an attached type is written with the right on that type
+                match name.split('.').next().unwrap() {
+                    "post:Suggestion" => {
+                        assert!(a.more.contains_key("post:Suggestion"));
+                        k.need(&self.account, "write", "post:Suggestion", &a.rooms)?;
+                    }
+                    _ => self.may_write(&from, &a)?,
+                }
                 if !k.reads(&self.account, &to) {
                     return Err(kernel_error(
                         "rights.denied",
@@ -874,9 +887,11 @@ impl Handle<'_> {
                         "editor" => ("tasks:Task", "taskEdits"),
                         "escalateTo" => ("tasks:Task", "escalationTasks"),
                         "printedBy" => (OUTGOING, "printedLetters"),
+                        "suggestedCorrespondence" => ("post:Suggestion", "suggestions"),
+                        "suggestedConcerns" => ("post:Suggestion", "letterSuggestions"),
                         other => panic!("no unlink of all at {other}"),
                     };
-                    if t == "tasks:Task" {
+                    if t != OUTGOING {
                         assert_eq!(op["reference"], json!(format!("{t}.{end}")));
                     }
                     k.need(&self.account, "write", t, &o.rooms)?;
@@ -940,7 +955,10 @@ impl Handle<'_> {
                 if attach == o.more.contains_key(t) {
                     return Err(kernel_error("type.state", json!({ "id": id, "type": t })));
                 }
-                let ends = ["assignees", "concerns", "editor", "escalateTo"];
+                let ends: &[&str] = match t {
+                    "post:Suggestion" => &["suggestedCorrespondence", "suggestedConcerns"],
+                    _ => &["assignees", "concerns", "editor", "escalateTo"],
+                };
                 if !attach && ends.iter().any(|end| !k.refs(&id, end).is_empty()) {
                     return Err(kernel_error("reference.type_lost", json!({ "id": id })));
                 }

@@ -3,6 +3,14 @@
 All notable changes to the `post` module. Versions follow semantic versioning; pre-releases
 (`-alpha.N`, `-rc.N`) are steps towards the next version and are tagged as pre-releases.
 
+## Unreleased
+
+### Added
+
+- **Suggestions by agents:** the filter `toSuggest` and the profile `suggester`, which now reads the
+  scans; a suggestion needs an open letter and a correspondence or a name, and is taken off when the
+  letter is filed or voided.
+
 ## 0.1.0-alpha.1 (unreleased)
 
 The first version. It needs kernel 0.13, `tasks` 0.8 and `dms` 0.7.0-alpha.5 or later.
