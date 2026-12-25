@@ -20,7 +20,8 @@ operation has unit tests. On kernel 0.13.0-alpha.1 with `tasks` 0.8.0-alpha.1 an
 taking in scans, filing a scan and taking that back, letters that came back, numbering, correcting
 and voiding lines, the book of outgoing letters, suggestions and the views. All of this was tried
 on kernel 0.13.0-alpha.3 with `dms` 0.7.0-alpha.9 as well, and on kernel 0.13.0-alpha.4 with `tasks`
-0.8.0-alpha.2 and `dms` 0.7.0-alpha.13.
+0.8.0-alpha.2 and `dms` 0.7.0-alpha.13, and there with `tasks` 0.8.0-alpha.3 and `dms`
+0.7.0-alpha.15.
 
 ## Operations
 
