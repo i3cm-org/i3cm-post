@@ -1,0 +1,42 @@
+# CI of the post module (i3cm/ declarative part, ops/ WASM component), from the shared template of
+# i3cm-org/.github. Checks every push; on a tag v<x.y.z> packs the module, signs and publishes it.
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v[0-9]*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: i3cm-org/.github/.github/workflows/push.yml@29bc570e83d6ad6dc507e58fe564dd6b85eaf7f2
+    with:
+      kind: module
+      tag-runner: github
+      rust-toolchain: stable
+      typecat: true
+      kernel-ref: v0.13.0-alpha.1       # the kernel tag the module is built against
+      module-deps: |
+        https://github.com/i3cm-org/i3cm-tasks/releases/download/v0.8.0-alpha.1/tasks-0.8.0-alpha.1.tar.gz a38512af2339568d29496038d4fa9569c7531e0040eedc3911ab0d8071331908
+        https://github.com/i3cm-org/i3cm-dms/releases/download/v0.7.0-alpha.3/dms-0.7.0-alpha.3.tar.gz 2c311b61590b5ffb951dec3cda26801c4436343cda63d11575246d23c1264f12
+
+  release:
+    needs: ci
+    if: github.ref_type == 'tag' && github.event_name == 'push'
+    uses: i3cm-org/.github/.github/workflows/release.yml@29bc570e83d6ad6dc507e58fe564dd6b85eaf7f2
+    permissions:
+      contents: write
+      packages: write                  # requested by the image jobs of the shared release workflow
+    with:
+      kind: module
+      package-name: post
+      package-sha256: ${{ needs.ci.outputs.package-sha256 }}
+      package-artifact: ${{ needs.ci.outputs.package-artifact }}
+      tuf-entry: false
+    secrets:
+      I3CM_SIGNING_KEY: ${{ secrets.I3CM_SIGNING_KEY }}
+      I3CM_REGISTRY_TOKEN: ${{ secrets.I3CM_REGISTRY_TOKEN }}
