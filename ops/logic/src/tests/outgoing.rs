@@ -403,7 +403,10 @@ fn everyone_finds_their_own_letters_and_no_others() {
     assert_eq!(ids(&handed_in), [second.clone(), first.clone()]);
     let next = mine("ben", json!({ "handedIn": true, "offset": 1 })).unwrap();
     assert_eq!((ids(&next), &next["total"]), (vec![first], &json!(2)));
-    assert_eq!(ids(&mine("dora", json!({})).unwrap()), [second.clone()]);
+    assert_eq!(
+        ids(&mine("dora", json!({})).unwrap()),
+        std::slice::from_ref(&second)
+    );
     for i in 0..50 {
         line(&k, "dora", with(json!({ "subject": format!("No. {i}") })));
     }
