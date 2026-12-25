@@ -205,6 +205,8 @@ struct State {
     busy: BTreeSet<String>,
     /// Documents `dms:alignRooms` was called for.
     aligned: Vec<String>,
+    /// A kernel that asks for `delete` on one type of the object only.
+    one_type_deletes: bool,
 }
 
 impl State {
@@ -1012,6 +1014,22 @@ impl Handle<'_> {
             "delete" => {
                 let id = id_of("id");
                 let o = self.live(&id)?;
+                let types: Vec<&String> = std::iter::once(&o.t).chain(o.more.keys()).collect();
+                let one = k.state.borrow().one_type_deletes;
+                if one
+                    && !types
+                        .iter()
+                        .any(|t| k.holds(&self.account, "delete", &[t], &o.rooms))
+                {
+                    return Err(kernel_error("rights.denied", json!({ "id": id })));
+                }
+                for t in &types {
+                    self.hooks("before", "delete", &id, t, None, op)?;
+                }
+                if one && o.t != OUTGOING {
+                    k.state.borrow_mut().objects.remove(&id);
+                    return Ok(());
+                }
                 if [OUTGOING, "dms:Document"].contains(&o.t.as_str()) {
                     for t in std::iter::once(&o.t).chain(o.more.keys()) {
                         k.need(&self.account, "delete", t, &o.rooms)?;
@@ -1333,7 +1351,8 @@ impl Host for Handle<'_> {
                     .holds(&self.account, "create", &[t], &[id.to_string()])
             }
             Some((art, t)) => {
-                lineage(&o.t).contains(&t) && self.kernel.holds(&self.account, art, &[t], &o.rooms)
+                (lineage(&o.t).contains(&t) || o.more.contains_key(t))
+                    && self.kernel.holds(&self.account, art, &[t], &o.rooms)
             }
             None => {
                 // `write` and `freeze` ask for each type the object carries

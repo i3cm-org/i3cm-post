@@ -589,6 +589,32 @@ fn an_agent_suggests_and_the_office_files() {
 }
 
 #[test]
+fn the_right_on_a_part_does_not_delete_the_whole() {
+    let k = with_agent();
+    let id = line(&k, "a");
+    suggest(&k, &id, json!({ "suggestedName": "Miller" }), None).unwrap();
+    k.state.borrow_mut().one_type_deletes = true;
+    let gone = |who: &str, id: &str| k.plain(who, json!([{ "op": "delete", "id": id }]));
+    refused(&k, "post.delete_reserved", |_| gone("helper", &id));
+    // the agent still takes its suggestion back
+    let back = json!([{ "op": "detach", "id": id, "type": "post:Suggestion" }]);
+    k.plain("helper", back).unwrap();
+    assert!(!suggested(&k, &id));
+
+    let r = k.call("boss", "createChannel", json!({ "name": "Scanner" }));
+    let channel = r.unwrap()["id"].as_str().unwrap().to_string();
+    let mut s = k.state.borrow_mut();
+    let more = &mut s.objects.get_mut(&channel).unwrap().more;
+    more.insert("dms:RejectedCases".into(), Map::new());
+    drop(s);
+    refused(&k, "post.delete_reserved", |_| gone("boss", &channel));
+
+    // the tenant administrator may
+    gone("admin", &id).unwrap();
+    gone("admin", &channel).unwrap();
+}
+
+#[test]
 fn a_suggestion_needs_an_open_letter_and_a_place() {
     let k = with_agent();
     let id = line(&k, "a");

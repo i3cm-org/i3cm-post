@@ -149,6 +149,7 @@ pub fn dispatch(host: &dyn Host, op: &str, params: &Value) -> Result<Value, Stri
         "onCorrespondence" => on_correspondence(host, params),
         "checkCorrespondence" => check_correspondence(host, params),
         "guardChannel" => guard_channel(host, params),
+        "guardDelete" => guard_delete(host, params),
         "createChannel" => create_channel(host, params),
         "takeIn" => take_in(host),
         "noteLetter" => note_letter(host, params),
@@ -180,6 +181,23 @@ pub fn dispatch(host: &dyn Host, op: &str, params: &Value) -> Result<Value, Stri
             "call one of the operations the module declares",
         )),
     }
+}
+
+/// Hook `guardDelete` (phase `before`), as the caller: a line of a book, a correspondence or a post
+/// channel is deleted only by whoever may delete that type. A kernel that asks for `delete` on one
+/// type of the object only would otherwise let the right to take back a suggestion delete the whole line.
+fn guard_delete(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    let id = params["id"].as_str().ok_or("the hook got no object")?;
+    let t = params["type"].as_str().ok_or("the hook got no type")?;
+    if host.may(id, &format!("delete@{t}"))? {
+        return Ok(json!({}));
+    }
+    Err(error(
+        "post.delete_reserved",
+        "the right to delete a part of this object does not delete the whole",
+        json!({ "id": id, "type": t }),
+        "detach only the part, such as a suggestion; a letter entered by mistake is voided (voidLetter, voidSent)",
+    ))
 }
 
 /// Whether an entry of a transaction hook is an object made past the module's operations. `by` is

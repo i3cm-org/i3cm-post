@@ -26,6 +26,9 @@ The first version. It needs kernel 0.13, `tasks` 0.8 and `dms` 0.7.0-alpha.5 or 
   views, so the search finds them.
 - **One's own letters:** `myLetters` lists them for whoever sends or handed them in.
 
+- **Nothing is deleted by a right on a part:** whoever may delete a suggestion or the rejected cases
+  of a channel does not delete the line or the channel with it (`post.delete_reserved`).
+
 ### Known limits
 
 - No operation deletes a post channel; `dms` can retire it.

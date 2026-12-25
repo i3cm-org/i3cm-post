@@ -184,6 +184,7 @@ export const placements = [
  *   memberships follow `members`.
  * - `checkCorrespondence`: the rules on the end state of each order.
  * - `guardChannel`: only `createChannel` makes a post channel.
+ * - `guardDelete`: a right on a part, such as a suggestion, does not delete the whole object.
  * - `guardLine`: number, sender, state, scan and `returnOf` of a line are written by the module only.
  * - `checkIncoming`: the same for the lines of the book of incoming letters, and the form of a suggestion.
  * - `guardOutgoing`, `checkOutgoing`: the same for the book of outgoing letters.
@@ -214,6 +215,7 @@ export const operations: OperationDef[] = [
   { name: "guardOutgoing", impersonates: ["system"], hookOnly: true },
   { name: "checkOutgoing", hookOnly: true },
   { name: "guardChannel", impersonates: ["system"], hookOnly: true },
+  { name: "guardDelete", hookOnly: true },
   { name: "guardLine", impersonates: ["system"], hookOnly: true },
   { name: "checkIncoming", hookOnly: true },
   { name: "onCorrespondence", impersonates: ["access"], hookOnly: true },
@@ -253,6 +255,10 @@ export const hooks: HookDef[] = [
   { type: "post:Proof", on: "link", end: "document", phase: "before", op: "guardOutgoing" },
   { type: "post:Proof", on: "unlink", end: "document", phase: "before", op: "guardOutgoing" },
   { type: "post:Outgoing", phase: "transaction", on: ["create", "attach", "update", "link", "unlink"], op: "checkOutgoing" },
+  { type: "post:Correspondence", on: "delete", phase: "before", op: "guardDelete" },
+  { type: "post:PostChannel", on: "delete", phase: "before", op: "guardDelete" },
+  { type: "post:Incoming", on: "delete", phase: "before", op: "guardDelete" },
+  { type: "post:Outgoing", on: "delete", phase: "before", op: "guardDelete" },
   { on: "activate", op: "setUp" },
 ];
 
