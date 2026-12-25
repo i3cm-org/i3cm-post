@@ -151,6 +151,28 @@ topic, so choose a topic that gives nothing away.
 `dms:reader` or `dms:clerk` at the root reads the letters of every correspondence. Give wide reading
 rights at rooms that hold no correspondences, and at the root only to administrators.
 
+## Views
+
+Every view shows only what the caller may read.
+
+| View | Shows |
+|---|---|
+| `toFile` | letters nobody has filed yet, with what an agent suggests |
+| `newLetters` | letters filed in the last 14 days in a correspondence the caller belongs to |
+| `toConfirm` | letters whose receipt nobody has confirmed yet |
+| `toSend` | letters to go out, and those stopped after they were printed |
+| `cameBack` | letters the post office gave back, and those that came back and are not dealt with yet |
+| `missingProofs` | sent letters whose proof of sending is missing |
+| `scansWithoutLine` | scans in a post channel that have had no line for 15 minutes |
+| `myLetters` | letters the caller sends or handed in |
+| `myCorrespondences` | open correspondences the caller belongs to |
+| `incoming`, `outgoing` | the two books by year and month |
+| `correspondences` | all correspondences, each with its letters in both directions |
+
+The tab `letters` of a year or a month exports the book as CSV or XLSX
+(`GET /v1/aspects/post:incoming/tab?node=…&tab=letters&format=xlsx`), at most 20,000 lines at once.
+What somebody has to do is a task as well and stands in the inbox of `tasks`.
+
 ## Code
 
 | Directory | Content |

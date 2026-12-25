@@ -20,10 +20,15 @@ The first version. It needs kernel 0.13, `tasks` 0.8 and `dms` 0.7.0-alpha.5 or 
   `returned`.
 - **Suggestions by agents:** the profile `suggester` reads the scans, finds its work with the filter
   `toSuggest` and attaches `post:Suggestion`; the post office files.
+- **Views:** what there is to do today (`toFile`, `newLetters`, `toConfirm`, `toSend`, `cameBack`,
+  `missingProofs`, `scansWithoutLine`), `myLetters` and `myCorrespondences`, both books by year and
+  month with a table to export, and all correspondences. Lines and correspondences have default
+  views, so the search finds them.
 
 ### Known limits
 
 - No operation deletes a post channel; `dms` can retire it.
 - A letter recorded as sent by mistake is voided on the same day only.
 - Files uploaded by hand cannot be entered in the book of incoming letters yet.
-- There are no pages of its own beyond the three views; the operations are called through the API.
+- There are no pages of its own beyond the views; the operations are called through the API.
+- No view shows letters all of whose readers are away, or correspondences nobody reads any more.
