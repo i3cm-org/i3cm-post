@@ -17,9 +17,9 @@ kernel image is older: install a newer one first).
 filters and views, the code for correspondences (opening one with its room, its group and its
 readers, changing the readers, the settings, the counters behind the numbers) and the code for the
 two books. The code has unit tests. On kernel
-0.13.0-alpha.1 with `tasks` 0.8.0-alpha.1 and `dms` 0.7.0-alpha.3 these were tried: opening
-correspondences, changing readers, taking in scans, numbering, correcting and voiding lines, and the
-book of outgoing letters. Post channels and filing a scan have unit tests only.
+0.13.0-alpha.1 with `tasks` 0.8.0-alpha.1 and `dms` 0.7.0-alpha.5 these were tried: opening
+correspondences, changing readers, post channels, taking in scans, filing a scan and taking that
+back, numbering, correcting and voiding lines, and the book of outgoing letters.
 
 ## Operations
 
