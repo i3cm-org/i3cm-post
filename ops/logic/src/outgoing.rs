@@ -391,13 +391,16 @@ fn submit_one(
     if let Some(s) = sender.as_ref().filter(|_| confidential) {
         let marked = attrs(&target, CORRESPONDENCE).and_then(|a| a.get("confidential")?.as_bool())
             == Some(true);
-        if !marked || !belongs(sys, s, &all_ends(sys, &opened.id, "members")?)? {
-            // one answer for both, so that it does not tell who reads what
+        let readers = all_ends(sys, &opened.id, "members")?;
+        // someone may have opened it to read what comes later: the caller has to name every reader
+        let known = readers.iter().all(|r| members.contains(r));
+        if !marked || !known || !belongs(sys, s, &readers)? {
+            // one answer for all, so that it does not tell who reads what
             return Err(error(
                 "post.topic_taken",
                 "this topic cannot be used for the confidential letter",
                 json!({ "topic": topic }),
-                "name another topic for the confidential letter",
+                "name everyone who reads it as members, or another topic",
             ));
         }
     }

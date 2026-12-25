@@ -93,14 +93,18 @@ messengers the module asks for the proof `proofDays` after sending.
 with `about`; seen from your object that end is `outgoingPost`, so a filter of yours may say
 `outgoingPost.sentOn < today()`. The named filters `@post:sent`, `@post:rejected` and
 `@post:returned` list lines. On the day of recording the post office may correct
-`sentOn` or void the line, which empties `sentOn`; from the next day on it stands. Do not freeze your object before the letter is sent.
+`sentOn` or void the line, which empties `sentOn`; from the next day on it stands,
+also when the letter never went: no operation corrects that yet. Do not freeze your object before the letter is sent.
+
+**Topics.** Whoever hands in the first letter with a topic decides who reads it. For topics several
+people use, let the post office open the correspondence first (`openCorrespondence`).
 
 **Confidential letters** never lie where the post office reads them: the copies go to the
 correspondence at once, the book shows only the recipient and the word `confidential`, and the sender
 prints the letter and hands it in closed (`markPrinted`). Such a letter
 needs a `topic`: it opens a correspondence marked as confidential, read by the sender and the
-`members` named, never by the default members. An existing one is used only if it is marked and the
-sender reads it; otherwise the answer is `post.topic_taken`. The post office sees its name with the
+`members` named, never by the default members. An existing one is used only if it is marked,
+the sender reads it and the call names all its members; otherwise the answer is `post.topic_taken`. The post office sees its name with the
 topic, so choose a topic that gives nothing away.
 
 **Who else reads the letters.** A right at the root room acts in every room below it. Whoever holds

@@ -422,6 +422,24 @@ fn a_confidential_letter_goes_only_where_it_is_meant_to() {
 }
 
 #[test]
+fn nobody_prepares_a_correspondence_to_read_along() {
+    let k = office();
+    let v = |members: Value| {
+        with(
+            json!({ "confidential": true, "topic": "Dismissal", "sender": "dora", "members": members }),
+        )
+    };
+    let id = line(&k, "ben", v(json!(["ben"])));
+    on(&k, "ben", "withdraw", &id, json!({})).unwrap();
+    assert_eq!(
+        error_id(hand_in(&k, "dora", v(json!([])))),
+        "post.topic_taken"
+    );
+    // whoever names ben means it
+    assert!(hand_in(&k, "dora", v(json!(["ben"]))).is_ok());
+}
+
+#[test]
 fn only_the_office_names_who_reads_the_main_correspondence() {
     let k = office();
     let name = |who: &str, v: Value| hand_in(&k, who, with(v));
