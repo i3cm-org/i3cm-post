@@ -396,7 +396,7 @@ fn everyone_finds_their_own_letters_and_no_others() {
     let reason = json!({ "reason": "no address" });
     on(&k, "office", "rejectLetter", &first, reason).unwrap();
     let of_ben = mine("ben", json!({})).unwrap();
-    assert_eq!(ids(&of_ben), [first.clone()]);
+    assert_eq!(ids(&of_ben), std::slice::from_ref(&first));
     assert_eq!(of_ben["letters"][0]["state"], "rejected");
     assert_eq!(of_ben["letters"][0]["rejectedReason"], "no address");
     let handed_in = mine("ben", json!({ "handedIn": true })).unwrap();
