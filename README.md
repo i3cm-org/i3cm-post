@@ -17,7 +17,8 @@ kernel image is older: install a newer one first).
 operation has unit tests. On kernel 0.13.0-alpha.1 with `tasks` 0.8.0-alpha.1 and `dms`
 0.7.0-alpha.5 these were tried as well: opening correspondences, changing readers, post channels,
 taking in scans, filing a scan and taking that back, letters that came back, numbering, correcting
-and voiding lines, and the book of outgoing letters.
+and voiding lines, the book of outgoing letters, suggestions and the views. All but the opening and
+changing of correspondences under load were tried on kernel 0.13.0-alpha.3 as well.
 
 ## Operations
 
