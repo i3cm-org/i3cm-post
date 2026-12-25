@@ -27,7 +27,7 @@ fn scan(k: &Kernel, id: &str) {
         id,
         DOCUMENT,
         "scan-room",
-        json!({ "title": format!("Scan {id}") }),
+        json!({ "title": format!("Scan {id}"), "_createdAt": "2026-12-24T07:00:00Z" }),
     );
     s.link("dms:Document.channel", id, "scans");
 }
@@ -95,9 +95,12 @@ fn what_is_no_letter_gets_no_line() {
         .borrow_mut()
         .link("dms:Document.duplicateOf", "second", "first");
     // lies in the room but came another way
-    k.state
-        .borrow_mut()
-        .put("other", DOCUMENT, "scan-room", json!({ "title": "x" }));
+    k.state.borrow_mut().put(
+        "other",
+        DOCUMENT,
+        "scan-room",
+        json!({ "title": "x", "_createdAt": "2026-12-24" }),
+    );
     assert_eq!(take_in(&k), 1);
     assert!(k.refs("second", "incomingLetter").is_empty());
     assert!(k.refs("other", "incomingLetter").is_empty());
@@ -106,9 +109,15 @@ fn what_is_no_letter_gets_no_line() {
 #[test]
 fn a_channel_counts_from_its_day_on() {
     let k = office();
-    scan(&k, "a");
-    k.state.borrow_mut().today = "2026-11-30".into();
-    assert_eq!(take_in(&k), 0);
+    scan(&k, "old");
+    let day = json!("2026-11-30T23:00:00Z");
+    let mut s = k.state.borrow_mut();
+    let old = s.objects.get_mut("old").unwrap();
+    old.attrs.insert("_createdAt".into(), day);
+    drop(s);
+    scan(&k, "new");
+    assert_eq!(take_in(&k), 1);
+    assert!(k.refs("old", "incomingLetter").is_empty());
 }
 
 #[test]
@@ -371,4 +380,70 @@ fn days_are_counted_across_leap_years() {
     ] {
         assert_eq!(days(bad), None, "{bad}");
     }
+}
+
+#[test]
+fn a_letter_that_would_stay_readable_is_not_filed() {
+    let k = office();
+    let id = line(&k, "a");
+    k.state.borrow_mut().kept.insert("a".into());
+    refused(&k, "post.letter_stays", |k| file(k, &id));
+}
+
+#[test]
+fn whoever_took_the_task_does_not_hold_up_the_letter() {
+    let k = office();
+    let named = |k: &Kernel, id: &str| {
+        k.state
+            .borrow_mut()
+            .link("tasks:Task.assignees", id, "office");
+    };
+    let id = line(&k, "a");
+    named(&k, &id);
+    file(&k, &id).unwrap();
+    assert!(k.refs(&id, "assignees").is_empty());
+    let id = line(&k, "b");
+    named(&k, &id);
+    k.call(
+        "office",
+        "voidLetter",
+        json!({ "incoming": id, "reason": "blank" }),
+    )
+    .unwrap();
+    // handed on to the correspondents
+    let id = line(&k, "c");
+    named(&k, &id);
+    let ask = json!({ "incoming": id, "confirmReceipt": true });
+    k.call("office", "correctLine", ask).unwrap();
+    assert_eq!(file(&k, &id).unwrap()["unconfirmed"], true);
+    assert!(k.refs(&id, "assignees").is_empty());
+}
+
+#[test]
+fn the_post_office_corrects_a_line() {
+    let k = office();
+    let id = line(&k, "a");
+    let change = |who: &str, field: &str, value: Value| {
+        k.call(who, "correctLine", json!({ "incoming": id, field: value }))
+    };
+    change("office", "receivedOn", json!("2026-12-22")).unwrap();
+    change("office", "subject", json!("Permit")).unwrap();
+    assert_eq!(k.obj(&id).attrs["receivedOn"], "2026-12-22");
+    assert_eq!(k.obj(&id).attrs["subject"], "Permit");
+    refused(&k, "post.not_permitted", |_| {
+        change("boss", "subject", json!("x"))
+    });
+    refused(&k, "post.bad_params", |_| {
+        change("office", "receivedOn", json!("2027-01-01"))
+    });
+    refused(&k, "post.bad_params", |_| {
+        change("office", "receivedOn", json!("2026-12-22T10:00"))
+    });
+    refused(&k, "post.bad_params", |_| {
+        change("office", "note", json!("x"))
+    });
+    file(&k, &id).unwrap();
+    refused(&k, "post.wrong_state", |_| {
+        change("office", "confirmReceipt", json!(true))
+    });
 }

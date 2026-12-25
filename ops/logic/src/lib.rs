@@ -33,8 +33,8 @@ pub use correspondence::{
 };
 pub use counter::{Book, next_number};
 pub use incoming::{
-    FILING, INCOMING, MAX_LINES, check_incoming, confirm_receipt, file_letter, guard_line,
-    note_letter, take_in, undo_filing, void_letter,
+    FILING, INCOMING, MAX_LINES, check_incoming, confirm_receipt, correct_line, file_letter,
+    guard_line, note_letter, take_in, undo_filing, void_letter,
 };
 pub use settings::set_up;
 
@@ -59,7 +59,8 @@ pub trait Host {
     fn me(&self) -> String;
     /// One object: `rooms`, `parts` (`[{type, attributes}]`) and `references` (`{end: [id, …]}`).
     fn get(&self, id: &str) -> Result<Value, String>;
-    /// `{"equals": {attribute: value}}` answers an array of at most 200 objects of the type.
+    /// `{"equals": {attribute: value}}` answers an array of at most 200 objects of the type,
+    /// `{"where": "@ns:filter", "limit": n}` answers `{items: [{id, …}], next}`.
     fn query(&self, t: &str, filter: &Value) -> Result<Value, String>;
     /// IDs at a reference end, from `offset`, at most `limit` (1 to 500).
     fn ends(&self, id: &str, end: &str, offset: u32, limit: u32) -> Result<Value, String>;
@@ -71,8 +72,6 @@ pub trait Host {
     fn may(&self, id: &str, art: &str) -> Result<bool, String>;
     /// An operation of another module (`ns:op`), in the same order and identity.
     fn call(&self, op: &str, params: &Value) -> Result<Value, String>;
-    /// What lies directly in a room: `{objects: [{id, types}], next}`.
-    fn room_children(&self, room: &str, limit: u32, cursor: &str) -> Result<Value, String>;
     /// `{now, today}`: now in UTC and the day in the tenant's time zone.
     fn time(&self) -> Result<Value, String>;
     /// A handle acting as one of the module's accounts.
@@ -84,7 +83,7 @@ fn status_of(id: &str) -> u16 {
     match id {
         "post.not_permitted" => 404,
         "post.not_set_up" | "post.group_missing" | "post.wrong_state" | "post.closed"
-        | "post.too_late" | "post.channel_gone" => 409,
+        | "post.too_late" | "post.letter_stays" | "post.channel_gone" => 409,
         "post.no_default_members"
         | "post.last_member"
         | "post.members_missing"
@@ -133,6 +132,7 @@ pub fn dispatch(host: &dyn Host, op: &str, params: &Value) -> Result<Value, Stri
         "fileLetter" => file_letter(host, params),
         "confirmReceipt" => confirm_receipt(host, params),
         "undoFiling" => undo_filing(host, params),
+        "correctLine" => correct_line(host, params),
         "voidLetter" => void_letter(host, params),
         "guardLine" => guard_line(host, params),
         "checkIncoming" => check_incoming(host, params),

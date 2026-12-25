@@ -126,6 +126,7 @@ fn reference(name: &str) -> (&'static str, &'static str, &'static str) {
         "post:Filing.filedBy" => ("filedBy", "filedLetters", "base:Carrier"),
         "post:Filing.confirmedBy" => ("confirmedBy", "confirmedLetters", "base:Carrier"),
         "post:Filing.undoneBy" => ("undoneBy", "undoneFilings", "base:Carrier"),
+        "tasks:Task.assignees" => ("assignees", "assignedTasks", "base:Carrier"),
         "dms:Document.channel" => ("channel", "arrivals", "dms:Channel"),
         "dms:Document.duplicateOf" => ("duplicateOf", "duplicates", "dms:Document"),
         "dms:Channel.channelRoom" => ("channelRoom", "channel", "base:Room"),
@@ -171,6 +172,8 @@ struct State {
     meanwhile: Vec<(String, Meanwhile)>,
     /// The day in the tenant's time zone; empty: 2026-12-24.
     today: String,
+    /// Documents a rule of `dms` keeps in the room of their channel.
+    kept: BTreeSet<String>,
     /// Documents `dms:alignRooms` was called for.
     aligned: Vec<String>,
 }
@@ -726,8 +729,17 @@ impl Handle<'_> {
                 self.hook("link", &from, &a.t, Some((end, &to)))?;
             }
             "unlink" => {
-                let (id, end, target) = (id_of("id"), op["end"].as_str().unwrap(), id_of("target"));
+                let (id, end) = (id_of("id"), op["end"].as_str().unwrap());
                 let o = self.live(&id)?;
+                if end == "assignees" {
+                    k.need(&self.account, "write", "tasks:Task", &o.rooms)?;
+                    for x in k.refs(&id, end) {
+                        k.state.borrow_mut().drop_refs(&id, end, &x);
+                        k.state.borrow_mut().drop_refs(&x, "assignedTasks", &id);
+                    }
+                    return Ok(());
+                }
+                let target = id_of("target");
                 self.may_write(&id, &o)?;
                 if !k.refs(&id, end).contains(&target) {
                     return Err(kernel_error("reference.not_found", json!({ "end": end })));
@@ -747,12 +759,15 @@ impl Handle<'_> {
                 for t in std::iter::once(&o.t).chain(o.more.keys()) {
                     k.need(&self.account, art, t, std::slice::from_ref(&room))?;
                 }
-                let mut s = k.state.borrow_mut();
+                let mut guard = k.state.borrow_mut();
+                let s = &mut *guard;
                 let rooms = &mut s.objects.get_mut(&id).unwrap().rooms;
                 if art == "place" {
                     if !rooms.contains(&room) {
                         rooms.push(room);
                     }
+                } else if s.kept.contains(&id) {
+                    // a rule of `dms` places it there as well: the room stays
                 } else if !rooms.contains(&room) {
                     return Err(kernel_error("object.not_in_room", json!({ "id": id })));
                 } else if rooms.len() == 1 {
@@ -760,7 +775,7 @@ impl Handle<'_> {
                 } else {
                     rooms.retain(|r| *r != room);
                 }
-                drop(s);
+                drop(guard);
                 self.touch(&id);
             }
             "attach" | "detach" => {
@@ -771,6 +786,9 @@ impl Handle<'_> {
                 k.need(&self.account, art, t, &o.rooms)?;
                 if attach == o.more.contains_key(t) {
                     return Err(kernel_error("type.state", json!({ "id": id, "type": t })));
+                }
+                if !attach && !k.refs(&id, "assignees").is_empty() {
+                    return Err(kernel_error("reference.type_lost", json!({ "id": id })));
                 }
                 let mut s = k.state.borrow_mut();
                 let more = &mut s.objects.get_mut(&id).unwrap().more;
@@ -873,6 +891,41 @@ impl Handle<'_> {
     }
 }
 
+impl Handle<'_> {
+    /// The named filter `toTakeIn`, as written in the manifest.
+    fn waiting(&self, t: &str, filter: &Value) -> Result<Value, String> {
+        assert_eq!(
+            (t, &filter["where"]),
+            ("dms:Document", &json!("@post:toTakeIn"))
+        );
+        assert!(MANIFEST.contains(r#"where: "_createdAt >= channel.from and incomingLetter.empty() and container.empty() and duplicateOf.empty()""#));
+        let s = self.kernel.state.borrow();
+        let from = |o: &Obj| {
+            let channel = o.refs.get("channel")?.first()?;
+            let from = &s.objects[channel].more.get("post:PostChannel")?["from"];
+            Some(from.as_str()?.to_string())
+        };
+        let empty = |o: &Obj, end: &str| o.refs.get(end).is_none_or(Vec::is_empty);
+        let items: Vec<Value> = s
+            .objects
+            .iter()
+            .filter(|(_, o)| o.t == t)
+            .filter(|(_, o)| {
+                from(o).is_some_and(|f| o.attrs["_createdAt"].as_str().unwrap() >= f.as_str())
+            })
+            .filter(|(_, o)| {
+                ["incomingLetter", "duplicateOf"]
+                    .iter()
+                    .all(|e| empty(o, e))
+            })
+            .filter(|(id, _)| self.kernel.reads(&self.account, id))
+            .take(filter["limit"].as_u64().unwrap() as usize)
+            .map(|(id, _)| json!({ "id": id }))
+            .collect();
+        Ok(json!({ "items": items, "next": null }))
+    }
+}
+
 impl Host for Handle<'_> {
     fn me(&self) -> String {
         self.account.clone()
@@ -917,6 +970,9 @@ impl Host for Handle<'_> {
     }
 
     fn query(&self, t: &str, filter: &Value) -> Result<Value, String> {
+        if !filter["where"].is_null() {
+            return self.waiting(t, filter);
+        }
         let want = filter["equals"].as_object().unwrap();
         let mut ids = self.kernel.all(t);
         ids.extend(
@@ -1023,27 +1079,6 @@ impl Host for Handle<'_> {
             None => json!({ "placed": 50, "more": true, "next": { "id": id, "at": 50 } }),
             Some(_) => json!({ "placed": 1 }),
         })
-    }
-
-    fn room_children(&self, room: &str, limit: u32, cursor: &str) -> Result<Value, String> {
-        let ids: Vec<String> = {
-            let s = self.kernel.state.borrow();
-            let here = s.objects.iter().filter(|(id, o)| {
-                id.as_str() > cursor && o.t != "base:Room" && o.rooms.iter().any(|r| r == room)
-            });
-            here.map(|(id, _)| id.clone()).collect()
-        };
-        let ids: Vec<String> = ids
-            .into_iter()
-            .filter(|id| self.kernel.reads(&self.account, id))
-            .collect();
-        let page: Vec<Value> = ids
-            .iter()
-            .take(limit as usize)
-            .map(|id| json!({ "id": id, "types": [{ "type": self.kernel.obj(id).t, "implied": false }] }))
-            .collect();
-        let next = (ids.len() > page.len()).then(|| ids[page.len() - 1].clone());
-        Ok(json!({ "objects": page, "rooms": [], "next": next }))
     }
 
     fn time(&self) -> Result<Value, String> {

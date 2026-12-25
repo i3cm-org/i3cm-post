@@ -60,10 +60,6 @@ impl Host for Kernel<'_> {
         parse(self.conn().call(op, &params.to_string()))
     }
 
-    fn room_children(&self, room: &str, limit: u32, cursor: &str) -> Result<Value, String> {
-        parse(self.conn().room_children(room, limit, cursor))
-    }
-
     fn time(&self) -> Result<Value, String> {
         parse(self.conn().tenant_time("{}"))
     }

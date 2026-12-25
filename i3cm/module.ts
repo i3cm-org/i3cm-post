@@ -66,8 +66,9 @@ export const profiles: ProfileDef[] = [
     { sign: "+", art: ["read", "create", "write"], types: ["post:Incoming", "post:Filing", "post:Voided"], room: "post-in" },
     { sign: "+", art: ["read", "create", "write", "delete"], types: ["tasks:Task"], room: "post-in" },
     { sign: "+", art: ["place"], types: ["post:Correspondence"], room: "post-letters" },
-    { sign: "+", art: ["place", "remove"], types: ["post:Incoming", "post:Filing", "post:Suggestion", "post:Voided", "tasks:Task", "tasks:Open"], room: "post-letters" },
-    { sign: "+", art: ["read", "place", "remove"], types: ["dms:Document", "dms:Image"], room: "root" },
+    { sign: "+", art: ["place", "remove"], types: ["post:Incoming", "tasks:Task"], room: "post-letters" },
+    { sign: "+", art: ["read"], types: ["dms:Document"], room: "root" },
+    { sign: "+", art: ["place", "remove"], types: ["dms:Document", "dms:Rendition", "dms:UnpackAttempt", "dms:UnpackPendingFailure"], room: "root" },
     { sign: "+", art: ["read"], types: ["dms:Channel", "post:PostChannel"], room: "root" },
     { sign: "+", art: ["read", "create", "write"], types: ["post:Config", "post:Counter"], room: "post-work" },
     { sign: "+", art: ["read"], types: ["base:Person", "base:Company", "base:Carrier", "base:GroupMembership", "base:Room"], room: "root" } ] },
@@ -115,6 +116,7 @@ export const placements = [
  * - `confirmReceipt {incoming}` for the members of the correspondence.
  * - `undoFiling {incoming, reason}` takes the letter back: members always, `postOffice` within
  *   `undoDays`.
+ * - `correctLine {incoming, receivedOn?, subject?, confirmReceipt?}` for `postOffice`.
  * - `voidLetter {incoming, reason}` marks a line entered by mistake.
  * - `takeIn` (every minute): a line for each new document in a post channel.
  * Hook handlers:
@@ -132,6 +134,7 @@ export const operations: OperationDef[] = [
   { name: "fileLetter", impersonates: ["system"] },
   { name: "confirmReceipt", impersonates: ["system"], humanOnly: true },
   { name: "undoFiling", impersonates: ["system"] },
+  { name: "correctLine", impersonates: ["system"] },
   { name: "voidLetter", impersonates: ["system"] },
   { name: "takeIn" },
   { name: "guardLine", impersonates: ["system"], hookOnly: true },
@@ -148,7 +151,7 @@ export const hooks: HookDef[] = [
   { type: "post:Incoming", on: "update", phase: "before", op: "guardLine" },
   { type: "post:Incoming", on: "link", end: "document", phase: "before", op: "guardLine" },
   { type: "post:Incoming", on: "unlink", end: "document", phase: "before", op: "guardLine" },
-  { type: "post:Incoming", phase: "transaction", on: ["create", "attach", "update", "link", "unlink"], op: "checkIncoming" },
+  { type: "post:Incoming", phase: "transaction", on: ["create", "attach", "update", "link", "unlink", "part"], op: "checkIncoming" },
   { on: "activate", op: "setUp" },
 ];
 
@@ -157,6 +160,8 @@ export const schedules: ScheduleDef[] = [
 ];
 
 export const filters: Record<string, FilterDef> = {
+  /** Documents of a post channel, from its day on, that have no line in the book yet. */
+  toTakeIn: { type: "dms:Document", where: "_createdAt >= channel.from and incomingLetter.empty() and container.empty() and duplicateOf.empty()" },
   /** Letters nobody has filed yet. */
   unfiled: { type: "post:Incoming", where: "state = 'unfiled'" },
   /** Filed letters whose receipt nobody has confirmed yet. */

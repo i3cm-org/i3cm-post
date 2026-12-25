@@ -28,6 +28,7 @@ book of incoming letters. Nothing sends letters yet. The code has unit tests; it
 | `fileLetter` | `incoming`, and `correspondence` or what `openCorrespondence` takes | profile `postOffice` | `{correspondence, opened, unconfirmed}` |
 | `confirmReceipt` | `incoming` | members of the correspondence; only a person | `{state}` |
 | `undoFiling` | `incoming`, `reason` | members of the correspondence; profile `postOffice` within `undoDays` | `{state}` |
+| `correctLine` | `incoming`, `receivedOn?`, `subject?`, `confirmReceipt?` | profile `postOffice` | `{id}` |
 | `voidLetter` | `incoming`, `reason` | profile `postOffice` | `{state}` |
 
 An existing correspondence is found, not changed: `members` counts only for a new one. Without
@@ -47,6 +48,10 @@ A line carries one task at a time: file the letter (role `post:postOffice`), or 
 (role `post:correspondent`) when the correspondence or the line asks for it. Filing moves the letter
 from the room of the channel to the room of the correspondence, so whoever filed it no longer reads
 it there. Undoing a filing brings it back; both steps stay in the book.
+
+**Not usable yet.** Module `dms` keeps a document in the room of its channel as long as it belongs to
+the channel, so filing a letter from a channel is refused with `post.letter_stays` until `dms` can
+release it.
 
 **Who else reads the letters.** A right at the root room acts in every room below it. Whoever holds
 `dms:reader` or `dms:clerk` at the root reads the letters of every correspondence. Give wide reading
