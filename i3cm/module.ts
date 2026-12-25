@@ -8,6 +8,7 @@ import type { ProfileDef, FilterDef, CarrierDef, OperationDef, HookDef, Schedule
 export const module = { name: "post", requires: ["base", "tasks", "dms"], version: "0.1.0-alpha.1", minKernel: "0.13.0" };
 
 /**
+ * - `post-scans`: the parent of the rooms of the post channels, where scans lie until they are filed;
  * - `post-in`: the lines of the book of incoming letters;
  * - `post-out`: the lines of the book of outgoing letters;
  * - `post-dispatch`: letters still to be sent, except confidential ones;
@@ -15,7 +16,7 @@ export const module = { name: "post", requires: ["base", "tasks", "dms"], versio
  * - `post-letters`: the parent of the rooms of the correspondences; nobody is assigned here;
  * - `post-work`: settings and counters.
  */
-export const rooms: string[] = ["post-in", "post-out", "post-dispatch", "post-directory", "post-letters", "post-work"];
+export const rooms: string[] = ["post-scans", "post-in", "post-out", "post-dispatch", "post-directory", "post-letters", "post-work"];
 
 export const profiles: ProfileDef[] = [
   /**
@@ -25,6 +26,7 @@ export const profiles: ProfileDef[] = [
    * creates one is refused by `checkCorrespondence`.
    */
   { name: "postOffice", rights: [
+    { sign: "+", art: ["read"], types: ["dms:Document", "dms:Image", "dms:Channel", "post:PostChannel"], room: "post-scans" },
     { sign: "+", art: ["read"], types: ["post:Incoming", "post:Filing", "post:Suggestion", "post:Voided"], room: "post-in" },
     { sign: "+", art: ["read", "write"], types: ["tasks:Task"], room: "post-in" },
     { sign: "+", art: ["read"], types: ["post:Outgoing", "post:Proof", "post:Voided"], room: "post-out" },
@@ -38,14 +40,21 @@ export const profiles: ProfileDef[] = [
     { sign: "+", art: ["read"], types: ["post:Correspondence", "post:Incoming", "post:Filing", "post:Outgoing", "post:Proof", "post:Voided", "dms:Document", "dms:Image", "tasks:Task"] } ] },
   /**
    * Sets how letters are handled. Reads the books with their history, but no letters. Whoever may
-   * write the settings may change the members of every correspondence (`changeMembers`).
+   * write the settings may change the members of every correspondence (`changeMembers`) and make post
+   * channels (`createChannel`). Pauses a channel and clears its faults.
    */
   { name: "manager", rights: [
     { sign: "+", art: ["read", "write"], types: ["post:Config", "base:ModuleConfig"], room: "post-work" },
+    { sign: "+", art: ["read", "write"], types: ["dms:Channel", "post:PostChannel"], room: "post-scans" },
+    { sign: "+", art: ["read"], types: ["dms:ChannelFault"], room: "post-scans" },
+    { sign: "+", art: ["read", "write", "delete"], types: ["dms:RejectedCases"], room: "post-scans" },
     { sign: "+", art: ["read", "history"], types: ["post:Incoming", "post:Filing", "post:Voided"], room: "post-in" },
     { sign: "+", art: ["read", "history"], types: ["post:Outgoing", "post:Proof", "post:Voided"], room: "post-out" },
     { sign: "+", art: ["read", "history"], types: ["post:Correspondence"], room: "post-directory" },
     { sign: "+", art: ["read"], types: ["base:Carrier"], room: "root" } ] },
+  /** For the account of a scanner: delivers into the post channels and reads nothing. */
+  { name: "scanner", assign: "account", rights: [
+    { sign: "+", art: ["create"], types: ["dms:Document"], room: "post-scans" } ] },
   /** For agents: reads the book of incoming letters and the names of the correspondences, and proposes where a letter belongs. */
   { name: "suggester", assign: "account", rights: [
     { sign: "+", art: ["read"], types: ["post:Incoming", "post:Filing"], room: "post-in" },
@@ -67,8 +76,10 @@ export const profiles: ProfileDef[] = [
   /**
    * Only for the module's account `system`: keeps the correspondences, the settings and the
    * counters, places a correspondence in its own room, and keeps both books with the tasks at their
-   * lines. It makes the copies of the letters to be sent, deletes those withdrawn and freezes those sent. It grants nothing. A letter arrives in the room of any channel and moves
-   * to a correspondence, so documents are read, placed and removed from the root down. At the root it reads
+   * lines. It makes the copies of the letters to be sent, deletes those withdrawn and freezes those sent. It grants
+   * nothing. It makes the post channels; `dms` lets their documents go to a correspondence and back in
+   * its name, which takes `place` and `remove` there. Documents to be sent may lie anywhere, so they
+   * are read from the root down. At the root it reads
    * whom a correspondence is with, who its members are and to which groups the caller belongs.
    */
   { name: "keeper", assign: "account",
@@ -86,7 +97,10 @@ export const profiles: ProfileDef[] = [
     { sign: "+", art: ["delete"], types: ["dms:Document", "dms:Rendition", "dms:UnpackAttempt", "dms:UnpackPendingFailure"], room: "post-dispatch" },
     { sign: "+", art: ["delete"], types: ["dms:Document", "dms:Rendition", "dms:UnpackAttempt", "dms:UnpackPendingFailure"], room: "post-letters" },
     { sign: "+", art: ["read"], types: ["dms:Document"], room: "root" },
-    { sign: "+", art: ["place", "remove"], types: ["dms:Document", "dms:Rendition", "dms:UnpackAttempt", "dms:UnpackPendingFailure"], room: "root" },
+    { sign: "+", art: ["place", "remove"], types: ["dms:Document", "dms:Rendition", "dms:UnpackAttempt", "dms:UnpackPendingFailure"], room: "post-letters" },
+    { sign: "+", art: ["place", "remove"], types: ["dms:Document", "dms:Rendition", "dms:UnpackAttempt", "dms:UnpackPendingFailure"], room: "post-dispatch" },
+    { sign: "+", art: ["create"], types: ["base:Room", "dms:Channel"], room: "post-scans" },
+    { sign: "+", art: ["create", "write"], types: ["post:PostChannel"], room: "post-scans" },
     { sign: "+", art: ["read"], types: ["dms:Channel", "post:PostChannel"], room: "root" },
     { sign: "+", art: ["read", "create", "write"], types: ["post:Config", "post:Counter"], room: "post-work" },
     { sign: "+", art: ["read"], types: ["base:Person", "base:Company", "base:Carrier", "base:PersonAccount", "base:GroupMembership", "base:Room"], room: "root" } ] },
@@ -127,6 +141,8 @@ export const placements = [
  * - `changeMembers {correspondence, add?, remove?}` for the members of the correspondence and for
  *   whoever may write the settings (`manager`); answers `{members}`. Only on a person's own request,
  *   because it decides who reads letters.
+ * - `createChannel {name, from?, description?}` makes a channel where scanned letters arrive, with a room
+ *   of its own, for whoever may write the settings (`manager`); answers `{id, room}`.
  * - `noteLetter {from, receivedOn?, subject?, note?}` enters a letter that is not scanned; answers
  *   `{id, number}`.
  * - `fileLetter {incoming, correspondence | withPerson | withCompany, topic?, members?}` moves a
@@ -165,6 +181,7 @@ export const placements = [
 export const operations: OperationDef[] = [
   { name: "openCorrespondence", impersonates: ["system"] },
   { name: "changeMembers", impersonates: ["system"], humanOnly: true },
+  { name: "createChannel", impersonates: ["system"] },
   { name: "noteLetter", impersonates: ["system"] },
   { name: "fileLetter", impersonates: ["system"] },
   { name: "confirmReceipt", impersonates: ["system"], humanOnly: true },

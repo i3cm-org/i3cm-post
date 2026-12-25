@@ -11,8 +11,18 @@ fn office() -> Kernel {
     let k = Kernel::ready();
     {
         let mut s = k.state.borrow_mut();
-        s.put("scan-room", "base:Room", "root", json!({ "name": "scans" }));
-        s.put("scans", "dms:Channel", "root", json!({ "name": "scans" }));
+        s.put(
+            "scan-room",
+            "base:Room",
+            "post-scans",
+            json!({ "name": "scans" }),
+        );
+        s.put(
+            "scans",
+            "dms:Channel",
+            "scan-room",
+            json!({ "name": "scans" }),
+        );
         s.link("dms:Channel.channelRoom", "scans", "scan-room");
         let from = json!({ "from": "2026-12-01" });
         let more = &mut s.objects.get_mut("scans").unwrap().more;
@@ -151,7 +161,7 @@ fn filing_moves_the_letter_and_the_right_to_read_it() {
     // the post office keeps the line, not the letter
     assert!(k.reads("office", &id) && !k.reads("office", "a") && !k.reads("boss", "a"));
     // loose images follow, in as many calls as it takes
-    assert_eq!(k.state.borrow().aligned, ["a", "a"]);
+    assert_eq!(k.state.borrow().aligned, ["a"]);
     let filing = k.refs(&id, "filings").remove(0);
     assert_eq!(k.refs(&filing, "filedBy"), ["office"]);
     // nothing is taken in a second time
@@ -380,6 +390,48 @@ fn days_are_counted_across_leap_years() {
     ] {
         assert_eq!(days(bad), None, "{bad}");
     }
+}
+
+#[test]
+fn the_manager_makes_a_channel() {
+    let k = office();
+    let make = |who: &str, params: Value| k.call(who, "createChannel", params);
+    for who in ["office", "ben"] {
+        refused(&k, "post.not_permitted", |_| {
+            make(who, json!({ "name": "Scanner" }))
+        });
+    }
+    for params in [json!({}), json!({ "name": "x", "from": "soon" })] {
+        refused(&k, "post.bad_params", |_| make("boss", params.clone()));
+    }
+    let r = make("boss", json!({ "name": "Scanner" })).unwrap();
+    let (id, room) = (r["id"].as_str().unwrap(), r["room"].as_str().unwrap());
+    assert_eq!(k.refs(room, "parent"), ["post-scans"]);
+    assert_eq!(k.refs(id, "channelRoom"), [room]);
+    assert_eq!(k.obj(id).more["post:PostChannel"]["from"], "2026-12-24");
+    // the post office reads what arrives there, nobody else does
+    let at = [room.to_string()];
+    assert!(k.holds("office", "read", &[DOCUMENT], &at));
+    assert!(!k.holds("ben", "read", &[DOCUMENT], &at));
+}
+
+#[test]
+fn a_frozen_scan_is_not_filed() {
+    let k = office();
+    let id = line(&k, "a");
+    k.state.borrow_mut().frozen.insert("a".into());
+    refused(&k, "dms.frozen_in_channel", |k| file(k, &id));
+    assert_eq!(state(&k, &id), "unfiled");
+}
+
+#[test]
+fn a_letter_whose_channel_is_gone_stays_filed() {
+    let k = office();
+    let id = line(&k, "a");
+    file(&k, &id).unwrap();
+    k.state.borrow_mut().drop_refs("a", "releasedFrom", "scans");
+    refused(&k, "post.channel_gone", |k| undo(k, "dora", &id));
+    assert_eq!(state(&k, &id), "filed");
 }
 
 #[test]

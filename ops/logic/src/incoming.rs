@@ -15,10 +15,13 @@ pub(crate) const VOIDED: &str = "post:Voided";
 pub(crate) const DOCUMENT: &str = "dms:Document";
 pub(crate) const TASK: &str = "tasks:Task";
 const ROOM_IN: &str = "post-in";
+const ROOM_SCANS: &str = "post-scans";
 /// Whoever files letters; the role of the task "file".
 pub(crate) const ROLE_OFFICE: &str = "post:postOffice";
 /// The members of the correspondence; the role of the task "confirm".
 const ROLE_CORRESPONDENT: &str = "post:correspondent";
+/// The kind of the channels this module makes, a free word for `dms`.
+const CHANNEL_KIND: &str = "letters";
 /// Lines one run of `takeIn` makes; the next run goes on.
 pub const MAX_LINES: usize = 20;
 /// The ends people fill at a task: whoever works on it, whoever is told, what it is about.
@@ -181,6 +184,49 @@ pub(crate) fn released(id: &str, view: &Value) -> Vec<Value> {
 
 // ---------- scans ----------
 
+/// Operation `createChannel`: a channel for scanned letters in a room of its own below
+/// `post-scans`. The module makes it itself and has `dms` adopt it, because `dms` lets documents go
+/// only to the module a channel belongs to.
+pub fn create_channel(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    let manager = match settings::config(host)? {
+        Some(config) => host.may(&config, "write")?,
+        None => false,
+    };
+    if !manager {
+        return Err(error(
+            "post.not_permitted",
+            "only the manager of the post makes a channel",
+            json!({}),
+            "ask the tenant administrator for the profile post:manager",
+        ));
+    }
+    let name = needed(params, "name")?;
+    let sys = host.carrier(SYSTEM)?;
+    let sys = sys.as_ref();
+    let from = match text_param(params, "from")? {
+        Some(day) if day.len() == 10 && days(&day).is_some() => day,
+        Some(_) => return Err(bad_params("from", "give a day as YYYY-MM-DD")),
+        None => Clock::read(sys)?.today,
+    };
+    let mut values = json!({ "name": name, "kind": CHANNEL_KIND, "state": "active" });
+    if let Some(text) = text_param(params, "description")? {
+        values["description"] = json!(text);
+    }
+    let scans = module_room(sys, ROOM_SCANS)?;
+    let (room, channel) = (local("room"), local("channel"));
+    let out = sys.order(&json!([
+        { "op": "create", "ref": room, "room": scans, "types": { "base:Room": { "name": name } } },
+        { "op": "link", "reference": "base:Room.parent", "from": room, "to": scans },
+        { "op": "create", "ref": channel, "room": room, "types": { "dms:Channel": values, "post:PostChannel": { "from": from } } },
+    ]))?;
+    let (room, id) = (created(&out, &room)?, created(&out, &channel)?);
+    sys.call(
+        "dms:adoptChannel",
+        &json!({ "id": id, "kind": CHANNEL_KIND, "name": name, "room": room }),
+    )?;
+    Ok(json!({ "id": id, "room": room }))
+}
+
 /// Schedule `takeIn`, as `system`: a line for each document of a post channel that has none yet
 /// (named filter `toTakeIn`). A letter counts as received on the day the line is made.
 pub fn take_in(sys: &dyn Host) -> Result<Value, String> {
@@ -308,8 +354,7 @@ pub fn file_letter(host: &dyn Host, params: &Value) -> Result<Value, String> {
     sys.order(&Value::Array(ops))?;
     if let Some(document) = one_ref(&line, "document") {
         let view = sys.get(&document)?;
-        let from = channel_room(sys, &view)?;
-        relocate(sys, &document, &view, from.as_deref(), &room)?;
+        release(sys, &document, &view, &room)?;
     }
     Ok(json!({ "correspondence": correspondence, "opened": opened, "unconfirmed": confirm }))
 }
@@ -335,6 +380,40 @@ fn party_name(sys: &dyn Host, correspondence: &Value) -> Result<String, String> 
     correspondence::name_of(&sys.get(&party)?).ok_or_else(|| "the correspondent has no name".into())
 }
 
+/// Takes a scan out of its channel into the room of a correspondence.
+fn release(sys: &dyn Host, document: &str, view: &Value, room: &str) -> Result<(), String> {
+    let Some(from) = channel_room(sys, view)? else {
+        return relocate(sys, document, view, None, room);
+    };
+    let done = sys.call(
+        "dms:releaseFromChannel",
+        &json!({ "id": document, "room": room }),
+    )?;
+    align(sys, done)?;
+    gone_from(sys, document, &from)
+}
+
+/// Lets the images and parts `dms` keeps beside a document follow it, from the answer `done` on.
+fn align(sys: &dyn Host, mut done: Value) -> Result<(), String> {
+    while done["more"] == true {
+        done = sys.call("dms:alignRooms", &done["next"])?;
+    }
+    Ok(())
+}
+
+/// Whoever reads the old room would go on reading a letter that also stayed there.
+fn gone_from(sys: &dyn Host, document: &str, room: &str) -> Result<(), String> {
+    if !lies_in(&sys.get(document)?, room) {
+        return Ok(());
+    }
+    Err(error(
+        "post.letter_stays",
+        "the letter cannot leave the room it lies in",
+        json!({ "id": document, "room": room }),
+        "ask the tenant administrator: another rule or a whole it is part of keeps the letter there",
+    ))
+}
+
 /// Takes a letter from one room to another; other rooms it lies in stay. The images and parts that
 /// `dms` keeps beside it follow.
 pub(crate) fn relocate(
@@ -355,24 +434,8 @@ pub(crate) fn relocate(
         return Ok(());
     }
     sys.order(&Value::Array(ops))?;
-    let mut next = json!({ "id": document });
-    loop {
-        let done = sys.call("dms:alignRooms", &next)?;
-        if done["more"] != true {
-            break;
-        }
-        next = done["next"].clone();
-    }
-    // whoever reads the old room would go on reading a letter that also stayed there
-    match from {
-        Some(from) if lies_in(&sys.get(document)?, from) => Err(error(
-            "post.letter_stays",
-            "the letter cannot leave the room it lies in",
-            json!({ "id": document, "room": from }),
-            "ask the tenant administrator: another rule or a whole it is part of keeps the letter there",
-        )),
-        _ => Ok(()),
-    }
+    align(sys, json!({ "more": true, "next": { "id": document } }))?;
+    from.map_or(Ok(()), |from| gone_from(sys, document, from))
 }
 
 /// Operation `confirmReceipt`: a member of the correspondence has the letter. One is enough.
@@ -444,15 +507,20 @@ pub fn undo_filing(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let room = room_of(sys, &correspondence)?;
     if let Some(document) = one_ref(&line, "document") {
         let letter = sys.get(&document)?;
-        let back = channel_room(sys, &letter)?.ok_or_else(|| {
+        let channel = one_ref(&letter, "releasedFrom").ok_or_else(|| {
             error(
                 "post.channel_gone",
-                "the channel the letter came from has no room any more",
+                "the channel the letter came from is gone",
                 json!({ "id": id }),
-                "ask the tenant administrator to restore the channel",
+                "the letter stays in the correspondence; one of its members can add whoever has to read it",
             )
         })?;
-        relocate(sys, &document, &letter, Some(&room), &back)?;
+        let done = sys.call(
+            "dms:returnToChannel",
+            &json!({ "id": document, "channel": channel, "from": room }),
+        )?;
+        align(sys, done)?;
+        gone_from(sys, &document, &room)?;
     }
     let mut ops = vec![
         json!({ "op": "update", "id": filing, "types": { FILING: { "undoneAt": clock.now, "undoneReason": reason } } }),

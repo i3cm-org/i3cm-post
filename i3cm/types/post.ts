@@ -150,7 +150,7 @@ export class Config extends ModuleConfig {
   retentionYears!: Int;
 }
 
-/** Marks a channel of documents where scanned paper letters arrive. */
+/** Marks a channel of documents where scanned paper letters arrive. Made by `createChannel`: `dms` lets documents go only from a channel this module made. */
 @ns("post") @requires(Channel) @noFreeze
 export class PostChannel {
   /** Documents that arrived earlier get no line in the book. */

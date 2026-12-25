@@ -10,8 +10,8 @@ correspondence with each person or company.
 - **Outgoing letters.** Any module can hand in a letter. Whoever handles the post prints it, sends
   it and records it as sent.
 
-It needs kernel 0.13, `tasks`, and `dms` 0.6 or later (the `dms` 0.5 that comes with the kernel image
-has no channels: the module does not install with it).
+It needs kernel 0.13, `tasks`, and `dms` 0.7.0-alpha.4 or later (the `dms` that comes with the
+kernel image is older: install a newer one first).
 
 **State:** work in progress, nothing is released. The module holds the types, profiles, rooms,
 filters and views, the code for correspondences (opening one with its room, its group and its
@@ -26,6 +26,7 @@ correspondences, changing readers, taking in scans, numbering, correcting and vo
 |---|---|---|---|
 | `openCorrespondence` | `withPerson` or `withCompany`, `topic?`, `members?` | profile `postOffice` | `{id, created}` |
 | `changeMembers` | `correspondence`, `add?`, `remove?` | members of the correspondence and profile `manager`; only a person | `{members}` |
+| `createChannel` | `name`, `from?`, `description?` | profile `manager` | `{id, room}` |
 | `noteLetter` | `from`, `receivedOn?`, `subject?`, `note?` | profile `postOffice` | `{id, number}` |
 | `fileLetter` | `incoming`, and `correspondence` or what `openCorrespondence` takes | profile `postOffice` | `{correspondence, opened, unconfirmed}` |
 | `confirmReceipt` | `incoming` | members of the correspondence; only a person | `{state}` |
@@ -50,19 +51,22 @@ agent finds correspondences but cannot open one: the kernel lets it grant nothin
 
 ## Incoming letters
 
-Attach `post:PostChannel` with the day `from` to a channel of `dms` to make it a post channel. Every
-minute the schedule `takeIn` gives each new document there a line, at most 20 in one run; parts of
-archives and duplicates get none. A letter counts as received on the day the line is made. Whoever
-files letters also needs to read them where they arrive: name them as readers of the channel.
+`createChannel` makes a channel where scanned letters arrive, with a room of its own that whoever has
+the profile `postOffice` reads. Give the account of the scanner the profile `scanner`; it delivers with
+`dms:import` into the channel. A channel made with `dms` does not work here: `dms` lets letters go only
+from a channel this module made.
+
+Every minute the schedule `takeIn` gives each new document there, from the day `from` on (today, unless
+named), a line, at most 20 in one run; parts of archives and duplicates get none. A letter counts as
+received on the day the line is made.
 
 A line carries one task at a time: file the letter (role `post:postOffice`), or confirm its receipt
 (role `post:correspondent`) when the correspondence or the line asks for it. Filing moves the letter
 from the room of the channel to the room of the correspondence, so whoever filed it no longer reads
 it there. Undoing a filing brings it back; both steps stay in the book.
 
-**Not usable yet.** Module `dms` keeps a document in the room of its channel as long as it belongs to
-the channel, so filing a letter from a channel is refused with `post.letter_stays` until `dms` can
-release it.
+A letter goes back only to the channel it came from. A frozen document neither leaves its channel nor
+returns to it (`dms.frozen_in_channel`): file it first, freeze it afterwards.
 
 ## Outgoing letters
 

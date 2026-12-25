@@ -34,8 +34,8 @@ pub use correspondence::{
 };
 pub use counter::{Book, next_number};
 pub use incoming::{
-    FILING, INCOMING, MAX_LINES, check_incoming, confirm_receipt, correct_line, file_letter,
-    guard_line, note_letter, take_in, undo_filing, void_letter,
+    FILING, INCOMING, MAX_LINES, check_incoming, confirm_receipt, correct_line, create_channel,
+    file_letter, guard_line, note_letter, take_in, undo_filing, void_letter,
 };
 pub use outgoing::{
     MAX_LETTERS, OUTGOING, PROOF, check_outgoing, correct_letter, file_proof, guard_outgoing,
@@ -146,6 +146,7 @@ pub fn dispatch(host: &dyn Host, op: &str, params: &Value) -> Result<Value, Stri
         "changeMembers" => change_members(host, params),
         "onCorrespondence" => on_correspondence(host, params),
         "checkCorrespondence" => check_correspondence(host, params),
+        "createChannel" => create_channel(host, params),
         "takeIn" => take_in(host),
         "noteLetter" => note_letter(host, params),
         "fileLetter" => file_letter(host, params),

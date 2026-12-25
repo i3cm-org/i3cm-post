@@ -16,7 +16,8 @@ const MANIFEST: &str = include_str!("../../../i3cm/module.ts");
 mod incoming;
 mod outgoing;
 
-const ROOMS: [&str; 6] = [
+const ROOMS: [&str; 7] = [
+    "post-scans",
     "post-in",
     "post-out",
     "post-dispatch",
@@ -139,6 +140,7 @@ fn reference(name: &str) -> (&'static str, &'static str, &'static str) {
         "tasks:Task.assignees" => ("assignees", "assignedTasks", "base:Carrier"),
         "dms:Document.channel" => ("channel", "arrivals", "dms:Channel"),
         "dms:Document.duplicateOf" => ("duplicateOf", "duplicates", "dms:Document"),
+        "dms:Channel.channelReleased" => ("channelReleased", "releasedFrom", "dms:Document"),
         "dms:Channel.channelRoom" => ("channelRoom", "channel", "base:Room"),
         "base:Room.parent" => ("parent", "children", "base:Room"),
         "base:GroupMembership.group" => ("group", "memberships", "base:Group"),
@@ -640,6 +642,67 @@ fn not_found(id: &str) -> String {
 }
 
 impl Handle<'_> {
+    /// What `dms` does for the module a channel belongs to: `place` and `remove` in the module's
+    /// rooms are asked of the caller, the room of the channel is the matter of `dms`.
+    fn channel_call(&self, op: &str, params: &Value) -> Result<Value, String> {
+        let id = params["id"].as_str().unwrap();
+        assert!(self.account.starts_with("post:"), "only module code");
+        let o = self.live(id)?;
+        let k = self.kernel;
+        let own = |c: &str| k.obj(c).more.contains_key("post:PostChannel");
+        let refuse = |e: &str| Err(kernel_error(e, json!({ "id": id })));
+        if k.state.borrow().frozen.contains(id) {
+            return refuse("dms.frozen_in_channel");
+        }
+        match op {
+            "dms:adoptChannel" => {
+                let room = params["room"].as_str().unwrap();
+                k.need(&self.account, "write", "post:PostChannel", &o.rooms)?;
+                assert!(own(id) && o.rooms == [room] && o.attrs["name"] == params["name"]);
+                let mut s = k.state.borrow_mut();
+                s.link("dms:Channel.channelRoom", id, room);
+                Ok(json!({ "id": id, "room": room, "adopted": true }))
+            }
+            "dms:releaseFromChannel" => {
+                let room = params["room"].as_str().unwrap();
+                let Some(channel) = k.refs(id, "channel").pop() else {
+                    return refuse("dms.not_in_channel");
+                };
+                if !own(&channel) {
+                    return refuse("rights.denied");
+                }
+                let from = k.refs(&channel, "channelRoom").remove(0);
+                self.order(&json!([{ "op": "place", "id": id, "room": room }]))?;
+                let mut s = k.state.borrow_mut();
+                if !s.kept.contains(id) {
+                    let rooms = &mut s.objects.get_mut(id).unwrap().rooms;
+                    rooms.retain(|r| *r != from);
+                }
+                s.drop_refs(id, "channel", &channel);
+                s.drop_refs(&channel, "arrivals", id);
+                s.link("dms:Channel.channelReleased", &channel, id);
+                Ok(json!({ "id": id, "more": true, "next": { "id": id, "at": 50 } }))
+            }
+            "dms:returnToChannel" => {
+                let channel = params["channel"].as_str().unwrap();
+                if k.refs(id, "releasedFrom") != [channel] {
+                    return refuse("dms.not_released");
+                }
+                let room = k.refs(channel, "channelRoom").remove(0);
+                {
+                    let mut s = k.state.borrow_mut();
+                    s.objects.get_mut(id).unwrap().rooms.push(room);
+                    s.drop_refs(id, "releasedFrom", channel);
+                    s.drop_refs(channel, "channelReleased", id);
+                    s.link("dms:Document.channel", id, channel);
+                }
+                self.order(&json!([{ "op": "remove", "id": id, "room": params["from"] }]))?;
+                Ok(json!({ "id": id, "channel": channel }))
+            }
+            other => panic!("unknown operation {other}"),
+        }
+    }
+
     fn live(&self, id: &str) -> Result<Obj, String> {
         self.kernel
             .state
@@ -696,7 +759,12 @@ impl Handle<'_> {
             "create" => {
                 let room = id_of("room");
                 self.live(&room)?;
-                let (t, values) = op["types"].as_object().unwrap().iter().next().unwrap();
+                let mut types = op["types"].as_object().unwrap().iter();
+                let (t, values) = types.next().unwrap();
+                let more: Vec<_> = types.collect();
+                for (t, _) in &more {
+                    k.need(&self.account, "create", t, std::slice::from_ref(&room))?;
+                }
                 let art = if GRANT_TYPES.contains(&t.as_str()) {
                     "grant"
                 } else {
@@ -723,6 +791,14 @@ impl Handle<'_> {
                 s.next += 1;
                 let id = format!("id-{}", s.next);
                 s.put(&id, t, &room, values.clone());
+                for (t, values) in more {
+                    let values = values.as_object().unwrap().clone();
+                    s.objects
+                        .get_mut(&id)
+                        .unwrap()
+                        .more
+                        .insert(t.clone(), values);
+                }
                 s.new.insert(id.clone());
                 let local = op["ref"].as_str().unwrap().to_string();
                 if !s.local.insert(local.clone()) {
@@ -1216,7 +1292,9 @@ impl Host for Handle<'_> {
     }
 
     fn call(&self, op: &str, params: &Value) -> Result<Value, String> {
-        assert_eq!(op, "dms:alignRooms");
+        if op != "dms:alignRooms" {
+            return self.channel_call(op, params);
+        }
         let id = params["id"].as_str().unwrap();
         self.get(id)?;
         let mut s = self.kernel.state.borrow_mut();
