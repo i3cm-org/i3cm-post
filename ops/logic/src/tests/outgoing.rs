@@ -378,6 +378,39 @@ fn a_letter_given_back_goes_to_its_sender() {
 }
 
 #[test]
+fn everyone_finds_their_own_letters_and_no_others() {
+    let k = office();
+    let first = line(&k, "ben", one());
+    let second = line(
+        &k,
+        "ben",
+        with(json!({ "sender": "dora", "subject": "For Dora" })),
+    );
+    let mine = |who: &str, params: Value| k.call(who, "myLetters", params);
+    let ids = |v: &Value| -> Vec<String> {
+        let l = v["letters"].as_array().unwrap();
+        l.iter()
+            .map(|x| x["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let reason = json!({ "reason": "no address" });
+    on(&k, "office", "rejectLetter", &first, reason).unwrap();
+    let of_ben = mine("ben", json!({})).unwrap();
+    assert_eq!(ids(&of_ben), [first.clone()]);
+    assert_eq!(of_ben["letters"][0]["state"], "rejected");
+    assert_eq!(of_ben["letters"][0]["rejectedReason"], "no address");
+    let handed_in = mine("ben", json!({ "handedIn": true })).unwrap();
+    assert_eq!(ids(&handed_in), [second.clone(), first.clone()]);
+    let next = mine("ben", json!({ "handedIn": true, "offset": 1 })).unwrap();
+    assert_eq!((ids(&next), &next["total"]), (vec![first], &json!(2)));
+    assert_eq!(ids(&mine("dora", json!({})).unwrap()), [second]);
+    let none = mine("nobody", json!({})).unwrap();
+    assert_eq!(none, json!({ "letters": [], "total": 0 }));
+    let e = mine("ben", json!({ "offset": -1 })).unwrap_err();
+    assert!(e.contains("post.bad_params"), "{e}");
+}
+
+#[test]
 fn a_confidential_letter_never_lies_where_the_office_reads() {
     let k = office();
     let id = line(

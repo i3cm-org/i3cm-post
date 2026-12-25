@@ -80,7 +80,7 @@ export class Filing {
  * A line in the book of outgoing letters. Without `sentOn` the letter is still to be sent. Once
  * sent, the line keeps its number, correspondent, address, letter, way of sending and sender.
  */
-@ns("post") @noFreeze @defaultView({ icon: "outgoing.svg", views: ["post:outgoing", "post:myLetters", "post:toSend", "post:cameBack"] })
+@ns("post") @noFreeze @defaultView({ icon: "outgoing.svg", views: ["post:outgoing", "post:toSend", "post:cameBack"] })
 export class Outgoing {
   /** Such as `A-2027-0017`, given by the module when the letter is recorded as sent. */
   @unique @indexed number?: string;

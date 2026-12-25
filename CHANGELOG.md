@@ -21,9 +21,10 @@ The first version. It needs kernel 0.13, `tasks` 0.8 and `dms` 0.7.0-alpha.5 or 
 - **Suggestions by agents:** the profile `suggester` reads the scans, finds its work with the filter
   `toSuggest` and attaches `post:Suggestion`; the post office files.
 - **Views:** what there is to do today (`toFile`, `newLetters`, `toConfirm`, `toSend`, `cameBack`,
-  `missingProofs`, `scansWithoutLine`), `myLetters` and `myCorrespondences`, both books by year and
+  `missingProofs`, `scansWithoutLine`), `myCorrespondences`, both books by year and
   month with a table to export, and all correspondences. Lines and correspondences have default
   views, so the search finds them.
+- **One's own letters:** `myLetters` lists them for whoever sends or handed them in.
 
 ### Known limits
 

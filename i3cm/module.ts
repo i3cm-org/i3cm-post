@@ -175,6 +175,9 @@ export const placements = [
  *   the day of sending on the day it was recorded.
  * - `fileProof {outgoing, document | waivedReason, receivedOn?, trackingNumber?}`.
  * - `voidSent {outgoing, reason}` marks a letter recorded as sent by mistake, on the same day.
+ * - `myLetters {handedIn?, offset?}`: the letters the caller sends, or with `handedIn` those the caller
+ *   handed in, newest first, 50 at a time; answers `{letters, total}`. Whoever hands in a letter need not
+ *   be able to read its line.
  * - `tend` (every hour): freezes sent letters `dms` was still working on, asks for proofs.
  * Hook handlers:
  * - `onCorrespondence`: the room, the group and its assignment for a new correspondence; the
@@ -206,6 +209,7 @@ export const operations: OperationDef[] = [
   { name: "correctLetter", impersonates: ["system"] },
   { name: "fileProof", impersonates: ["system"] },
   { name: "voidSent", impersonates: ["system"] },
+  { name: "myLetters", impersonates: ["system"], dataSource: true },
   { name: "tend" },
   { name: "guardOutgoing", impersonates: ["system"], hookOnly: true },
   { name: "checkOutgoing", hookOnly: true },

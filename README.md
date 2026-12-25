@@ -40,6 +40,7 @@ and voiding lines, and the book of outgoing letters.
 | `sortOut` | `outgoing` | profile `postOffice` | `{state}` |
 | `correctLetter` | `outgoing`, `addressText?`, `method?`, `sentOn?` | profile `postOffice` | `{id}` |
 | `fileProof` | `outgoing`, `document` or `waivedReason`, `receivedOn?`, `trackingNumber?` | profile `postOffice` | `{id}` of the proof |
+| `myLetters` | `handedIn?`, `offset?` | everyone, for the letters they send; with `handedIn` those they handed in | `{letters, total}`, newest first, 50 at a time |
 | `voidSent` | `outgoing`, `reason` | profile `postOffice` | `{state}` |
 
 An existing correspondence is found, not changed: `members` counts only for a new one. Without
@@ -164,10 +165,12 @@ Every view shows only what the caller may read.
 | `cameBack` | letters the post office gave back, and those that came back and are not dealt with yet |
 | `missingProofs` | sent letters whose proof of sending is missing |
 | `scansWithoutLine` | scans in a post channel that have had no line for 15 minutes |
-| `myLetters` | letters the caller sends or handed in |
 | `myCorrespondences` | open correspondences the caller belongs to |
 | `incoming`, `outgoing` | the two books by year and month |
 | `correspondences` | all correspondences, each with its letters in both directions |
+
+Whoever hands in a letter reads its line only as a member of the correspondence, so no view lists
+one's own letters: the operation `myLetters` does.
 
 The tab `letters` of a year or a month exports the book as CSV or XLSX
 (`GET /v1/aspects/post:incoming/tab?node=…&tab=letters&format=xlsx`), at most 20,000 lines at once.

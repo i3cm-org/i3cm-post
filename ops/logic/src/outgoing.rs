@@ -524,6 +524,63 @@ pub fn withdraw(host: &dyn Host, params: &Value) -> Result<Value, String> {
     Ok(json!({ "state": "withdrawn" }))
 }
 
+/// Letters in one answer of `myLetters`.
+const MINE: usize = 50;
+
+/// Operation `myLetters`: the caller's own letters, newest first. Whoever hands in a letter need not
+/// read its line, so the module reads it for them.
+pub fn my_letters(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    let end = if flag(params, "handedIn")? {
+        "submittedLetters"
+    } else {
+        "sentLetters"
+    };
+    let offset = match &params["offset"] {
+        Value::Null => 0,
+        v => v
+            .as_u64()
+            .ok_or_else(|| bad_params("offset", "give a whole number from 0 on"))?,
+    };
+    let sys = host.carrier(SYSTEM)?;
+    let sys = sys.as_ref();
+    let ids = all_ends(sys, &host.me(), end)?;
+    let letters: Vec<Value> = ids
+        .iter()
+        .rev()
+        .skip(usize::try_from(offset).unwrap_or(usize::MAX))
+        .take(MINE)
+        .map(|id| {
+            let view = sys.get(id)?;
+            let mut letter = json!({ "id": id });
+            for name in [
+                "number",
+                "state",
+                "partyText",
+                "addressText",
+                "subject",
+                "method",
+                "confidential",
+                "printedAt",
+                "sentOn",
+                "returnedOn",
+                "rejectedReason",
+                "withdrawnReason",
+            ] {
+                if let Some(v) = attrs(&view, OUTGOING).and_then(|a| a.get(name))
+                    && !v.is_null()
+                {
+                    letter[name] = v.clone();
+                }
+            }
+            if let Some(reason) = attr_str(&view, VOIDED, "voidedReason") {
+                letter["voidedReason"] = json!(reason);
+            }
+            Ok(letter)
+        })
+        .collect::<Result<_, String>>()?;
+    Ok(json!({ "letters": letters, "total": ids.len() }))
+}
+
 /// Operation `sortOut`: the printed letter was taken out and is not sent. If it had gone already,
 /// it is recorded as sent instead.
 pub fn sort_out(host: &dyn Host, params: &Value) -> Result<Value, String> {

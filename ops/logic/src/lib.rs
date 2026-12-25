@@ -39,7 +39,8 @@ pub use incoming::{
 };
 pub use outgoing::{
     MAX_LETTERS, OUTGOING, PROOF, check_outgoing, correct_letter, file_proof, guard_outgoing,
-    mark_printed, record_sent, reject_letter, sort_out, submit, tend, void_sent, withdraw,
+    mark_printed, my_letters, record_sent, reject_letter, sort_out, submit, tend, void_sent,
+    withdraw,
 };
 pub use settings::set_up;
 
@@ -167,6 +168,7 @@ pub fn dispatch(host: &dyn Host, op: &str, params: &Value) -> Result<Value, Stri
         "correctLetter" => correct_letter(host, params),
         "fileProof" => file_proof(host, params),
         "voidSent" => void_sent(host, params),
+        "myLetters" => my_letters(host, params),
         "tend" => tend(host),
         "guardOutgoing" => guard_outgoing(host, params),
         "checkOutgoing" => check_outgoing(host, params),

@@ -6,11 +6,12 @@ const documentNode = {
   files: { "{_content.filename}": "_content", "text.md": ["_texts.md", "_texts.mdplain"] },
 };
 
+/** What a facet of the line says is reached with `ofType`: a path starts with a name of the line itself. */
 const incomingNode = {
   attributes: {
     number: "number", receivedOn: "receivedOn", partyText: "partyText", subject: "subject", state: "state", note: "note",
-    suggested: "suggestedCorrespondence.name", suggestedName: "suggestedName", suggestedAddress: "suggestedAddress", reason: "reason",
-    voidedReason: "voidedReason",
+    suggested: "ofType(`post:Suggestion`).suggestedCorrespondence.name", suggestedName: "ofType(`post:Suggestion`).suggestedName", suggestedAddress: "ofType(`post:Suggestion`).suggestedAddress", reason: "ofType(`post:Suggestion`).reason",
+    voidedReason: "ofType(`post:Voided`).voidedReason",
   },
   subNodes: { document: { path: "document" } },
   tabs: {
@@ -23,7 +24,7 @@ const outgoingNode = {
   attributes: {
     number: "number", sentOn: "sentOn", partyText: "partyText", addressText: "addressText", subject: "subject", method: "method", state: "state",
     confidential: "confidential", printedAt: "printedAt", rejectedReason: "rejectedReason", withdrawnReason: "withdrawnReason", returnedOn: "returnedOn",
-    voidedReason: "voidedReason",
+    voidedReason: "ofType(`post:Voided`).voidedReason",
   },
   subNodes: { documents: { path: "enclosures" } },
   tabs: {
@@ -49,7 +50,7 @@ const correspondenceNode = {
 export const toFile = aspect("toFile", {
   entry: {
     type: "post:Incoming", groupBy: ["receivedOn.toString().substring(0, 10)"], where: "@unfiled",
-    groupTabs: [{ letters: { columns: { number: "number", subject: "subject", suggested: "suggestedCorrespondence.name", suggestedName: "suggestedName", reason: "reason" } } }],
+    groupTabs: [{ letters: { columns: { number: "number", subject: "subject", suggested: "ofType(`post:Suggestion`).suggestedCorrespondence.name", suggestedName: "ofType(`post:Suggestion`).suggestedName", reason: "ofType(`post:Suggestion`).reason" } } }],
   },
   nodes: { "post:Incoming": incomingNode, "dms:Document": documentNode },
 });
@@ -120,16 +121,7 @@ export const scansWithoutLine = aspect("scansWithoutLine", {
   nodes: { "dms:Document": documentNode },
 });
 
-/* ---------- my letters ---------- */
-
-/** Letters the caller sends or handed in, by state. */
-export const myLetters = aspect("myLetters", {
-  entry: {
-    type: "post:Outgoing", groupBy: ["state"], where: "sender = %me or submittedBy = %me",
-    groupTabs: [{ letters: { columns: { number: "number", sentOn: "sentOn", partyText: "partyText", subject: "subject", method: "method" } } }],
-  },
-  nodes: { "post:Outgoing": outgoingNode, "dms:Document": documentNode },
-});
+/* ---------- my correspondences ---------- */
 
 /** Open correspondences the caller belongs to, by first letter. */
 export const myCorrespondences = aspect("myCorrespondences", {
@@ -144,8 +136,8 @@ export const incoming = aspect("incoming", {
   entry: {
     type: "post:Incoming", groupBy: ["receivedOn.toString().substring(0, 4)", "receivedOn.toString().substring(0, 7)"],
     groupTabs: [
-      { letters: { columns: { number: "number", receivedOn: "receivedOn", partyText: "partyText", subject: "subject", state: "state", note: "note", voidedReason: "voidedReason" } } },
-      { letters: { columns: { number: "number", receivedOn: "receivedOn", partyText: "partyText", subject: "subject", state: "state", note: "note", voidedReason: "voidedReason" } } },
+      { letters: { columns: { number: "number", receivedOn: "receivedOn", partyText: "partyText", subject: "subject", state: "state", note: "note", voidedReason: "ofType(`post:Voided`).voidedReason" } } },
+      { letters: { columns: { number: "number", receivedOn: "receivedOn", partyText: "partyText", subject: "subject", state: "state", note: "note", voidedReason: "ofType(`post:Voided`).voidedReason" } } },
     ],
   },
   nodes: { "post:Incoming": incomingNode, "dms:Document": documentNode },
@@ -156,8 +148,8 @@ export const outgoing = aspect("outgoing", {
   entry: {
     type: "post:Outgoing", groupBy: ["sentOn.toString().substring(0, 4)", "sentOn.toString().substring(0, 7)"],
     groupTabs: [
-      { letters: { columns: { number: "number", sentOn: "sentOn", partyText: "partyText", addressText: "addressText", subject: "subject", method: "method", state: "state", returnedOn: "returnedOn", voidedReason: "voidedReason" } } },
-      { letters: { columns: { number: "number", sentOn: "sentOn", partyText: "partyText", addressText: "addressText", subject: "subject", method: "method", state: "state", returnedOn: "returnedOn", voidedReason: "voidedReason" } } },
+      { letters: { columns: { number: "number", sentOn: "sentOn", partyText: "partyText", addressText: "addressText", subject: "subject", method: "method", state: "state", returnedOn: "returnedOn", voidedReason: "ofType(`post:Voided`).voidedReason" } } },
+      { letters: { columns: { number: "number", sentOn: "sentOn", partyText: "partyText", addressText: "addressText", subject: "subject", method: "method", state: "state", returnedOn: "returnedOn", voidedReason: "ofType(`post:Voided`).voidedReason" } } },
     ],
   },
   nodes: { "post:Outgoing": outgoingNode, "dms:Document": documentNode },
