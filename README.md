@@ -13,13 +13,11 @@ correspondence with each person or company.
 It needs kernel 0.13, `tasks`, and `dms` 0.7.0-alpha.5 or later (the `dms` that comes with the
 kernel image is older: install a newer one first).
 
-**State:** work in progress, nothing is released. The module holds the types, profiles, rooms,
-filters and views, the code for correspondences (opening one with its room, its group and its
-readers, changing the readers, the settings, the counters behind the numbers) and the code for the
-two books. The code has unit tests. On kernel
-0.13.0-alpha.1 with `tasks` 0.8.0-alpha.1 and `dms` 0.7.0-alpha.5 these were tried: opening
-correspondences, changing readers, post channels, taking in scans, filing a scan and taking that
-back, numbering, correcting and voiding lines, and the book of outgoing letters.
+**State:** alpha; types and operations may still change, see [CHANGELOG.md](CHANGELOG.md). Every
+operation has unit tests. On kernel 0.13.0-alpha.1 with `tasks` 0.8.0-alpha.1 and `dms`
+0.7.0-alpha.5 these were tried as well: opening correspondences, changing readers, post channels,
+taking in scans, filing a scan and taking that back, letters that came back, numbering, correcting
+and voiding lines, and the book of outgoing letters.
 
 ## Operations
 
