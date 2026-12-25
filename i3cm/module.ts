@@ -89,7 +89,7 @@ export const profiles: ProfileDef[] = [
     { sign: "+", art: ["place", "remove"], types: ["dms:Document", "dms:Rendition", "dms:UnpackAttempt", "dms:UnpackPendingFailure"], room: "root" },
     { sign: "+", art: ["read"], types: ["dms:Channel", "post:PostChannel"], room: "root" },
     { sign: "+", art: ["read", "create", "write"], types: ["post:Config", "post:Counter"], room: "post-work" },
-    { sign: "+", art: ["read"], types: ["base:Person", "base:Company", "base:Carrier", "base:GroupMembership", "base:Room"], room: "root" } ] },
+    { sign: "+", art: ["read"], types: ["base:Person", "base:Company", "base:Carrier", "base:PersonAccount", "base:GroupMembership", "base:Room"], room: "root" } ] },
   /**
    * Only for the module's account `access`, which only the hook `onCorrespondence` uses: makes the
    * room and the group of a correspondence and keeps the memberships. It holds the rights of
@@ -140,17 +140,18 @@ export const placements = [
  * - `submit {letters: [{documents, recipient, addressText, subject, concerns?, submissionKey?, topic?,
  *   members?, method?, confidential?, sender?}]}`, or one such letter by itself, at most 20: hands in
  *   letters to be sent on paper, for whoever has the profile `member` or `submitter`; answers
- *   `{letters: [{id, created, state, correspondence}]}`. Copies are made; the documents stay as they
+ *   `{letters: [{id, created, state, correspondence, opened}]}`. Copies are made; the documents stay as they
  *   are. An account that is no person names `concerns` and `submissionKey`.
  * - `withdraw {outgoing, reason?}` for whoever handed it in or sends it; answers `{state}`:
  *   `withdrawn`, or `stop` once it is printed.
  * - `markPrinted {outgoing, again?}` for `postOffice`, for a confidential letter its sender.
- * - `recordSent {outgoing, method?, sentOn?, trackingNumber?}` for `postOffice`; answers `{number}`.
+ * - `recordSent {outgoing, method?, sentOn?, trackingNumber?}` for `postOffice`; answers
+ *   `{number, correspondence}`.
  * - `rejectLetter {outgoing, reason}` gives a letter back; `sortOut {outgoing}` ends a stopped one.
  * - `correctLetter {outgoing, addressText?, method?, sentOn?}`: address and way before it is sent,
  *   the day of sending on the day it was recorded.
  * - `fileProof {outgoing, document | waivedReason, receivedOn?, trackingNumber?}`.
- * - `voidSent {outgoing, reason}` marks a letter recorded as sent by mistake.
+ * - `voidSent {outgoing, reason}` marks a letter recorded as sent by mistake, on the same day.
  * - `tend` (every hour): freezes sent letters `dms` was still working on, asks for proofs.
  * Hook handlers:
  * - `onCorrespondence`: the room, the group and its assignment for a new correspondence; the
@@ -209,6 +210,15 @@ export const hooks: HookDef[] = [
   { type: "post:Outgoing", on: "unlink", end: "submittedBy", phase: "before", op: "guardOutgoing" },
   { type: "post:Outgoing", on: "link", end: "about", phase: "before", op: "guardOutgoing" },
   { type: "post:Outgoing", on: "unlink", end: "about", phase: "before", op: "guardOutgoing" },
+  { type: "post:Outgoing", on: "link", end: "printedBy", phase: "before", op: "guardOutgoing" },
+  { type: "post:Outgoing", on: "unlink", end: "printedBy", phase: "before", op: "guardOutgoing" },
+  { type: "post:Outgoing", on: "link", end: "sentBy", phase: "before", op: "guardOutgoing" },
+  { type: "post:Outgoing", on: "unlink", end: "sentBy", phase: "before", op: "guardOutgoing" },
+  { type: "post:Proof", on: "update", phase: "before", op: "guardOutgoing" },
+  { type: "post:Proof", on: "link", end: "outgoing", phase: "before", op: "guardOutgoing" },
+  { type: "post:Proof", on: "unlink", end: "outgoing", phase: "before", op: "guardOutgoing" },
+  { type: "post:Proof", on: "link", end: "document", phase: "before", op: "guardOutgoing" },
+  { type: "post:Proof", on: "unlink", end: "document", phase: "before", op: "guardOutgoing" },
   { type: "post:Outgoing", phase: "transaction", on: ["create", "attach", "update", "link", "unlink"], op: "checkOutgoing" },
   { on: "activate", op: "setUp" },
 ];

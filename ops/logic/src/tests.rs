@@ -673,6 +673,10 @@ impl Handle<'_> {
         {
             return Ok(());
         }
+        // whoever writes the whole writes its parts
+        if o.t == PROOF && self.kernel.holds(&self.account, art, &[OUTGOING], &o.rooms) {
+            return Ok(());
+        }
         self.kernel.need(&self.account, art, &o.t, &o.rooms)
     }
 
@@ -1101,7 +1105,7 @@ impl Host for Handle<'_> {
             .collect();
         let mut view = json!({ "id": id, "rooms": rooms, "parts": parts, "references": refs });
         if let Some(sha) = self.kernel.state.borrow().contents.get(id) {
-            view["content"] = json!({ "sha256": sha, "mediaType": "application/pdf", "filename": "letter.pdf", "size": 1 });
+            view["content"] = json!({ "sha256": sha, "mediaType": if sha == "zip" { "application/zip" } else { "application/pdf" }, "filename": "letter.pdf", "size": 1 });
         }
         Ok(view)
     }

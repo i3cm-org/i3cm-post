@@ -108,7 +108,8 @@ fn status_of(id: &str) -> u16 {
         | "post.filing_mismatch"
         | "post.line_reserved"
         | "post.no_content"
-        | "post.sender_not_member"
+        | "post.topic_taken"
+        | "post.not_printable"
         | "post.outgoing_mismatch"
         | "post.too_many_groups" => 422,
         _ => 400,

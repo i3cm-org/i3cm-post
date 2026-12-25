@@ -86,6 +86,8 @@ export class Outgoing {
   /** The recipient's name and address as they are on the envelope. */
   @indexed @searchable partyText!: string;
   addressText!: string;
+  /** The address as handed in, once the post office corrected it: a repeated call still finds the letter. */
+  submittedAddress?: string;
   @searchable subject!: string;
   /** What is in the envelope: copies made for sending, frozen when sent. */
   enclosures!: Ref<Document, "outgoingLetters">[];

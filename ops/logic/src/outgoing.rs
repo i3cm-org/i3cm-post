@@ -10,7 +10,7 @@ use super::*;
 use crate::correspondence::{self, belongs};
 use crate::incoming::{
     Clock, DOCUMENT, MAX_TEXT, ROLE_OFFICE, TASK, VOIDED, day_param, days, held, id_param,
-    need_office, needed, refuse_closed, released, relocate, room_of, text_param, year,
+    is_office, need_office, needed, refuse_closed, released, relocate, room_of, text_param, year,
 };
 
 pub const OUTGOING: &str = "post:Outgoing";
@@ -19,6 +19,22 @@ const ROOM_OUT: &str = "post-out";
 const ROOM_DISPATCH: &str = "post-dispatch";
 /// Letters one call of `submit` takes, and documents in one envelope.
 pub const MAX_LETTERS: usize = 20;
+/// Documents one call of `submit` copies: an order has ten seconds, and nobody else hands in meanwhile.
+const MAX_COPIES: usize = 40;
+/// How many days back a letter may be recorded as sent.
+const MAX_BACK: i64 = 30;
+/// What the post office can print: media types, or the start of some. Archives are none of them.
+const PRINTABLE: [&str; 9] = [
+    "application/pdf",
+    "image/",
+    "text/",
+    "application/rtf",
+    "application/msword",
+    "application/vnd.ms-excel",
+    "application/vnd.ms-powerpoint",
+    "application/vnd.oasis.opendocument.",
+    "application/vnd.openxmlformats-officedocument.",
+];
 const METHODS: [&str; 6] = [
     "letter",
     "registered_drop",
@@ -31,6 +47,17 @@ const METHODS: [&str; 6] = [
 const CONFIDENTIAL: &str = "confidential";
 
 // ---------- parameters and permission ----------
+
+/// The day at `sentOn`: today or a day not long ago.
+fn sent_param(params: &Value, today: &str) -> Result<Option<String>, String> {
+    let day = day_param(params, "sentOn", today)?;
+    match day.as_deref().and_then(days).zip(days(today)) {
+        Some((d, t)) if t - d > MAX_BACK => {
+            Err(bad_params("sentOn", "give a day at most 30 days ago"))
+        }
+        _ => Ok(day),
+    }
+}
 
 /// The name of a way of sending at `method`.
 fn method_param(params: &Value) -> Result<Option<String>, String> {
@@ -190,7 +217,19 @@ fn letter(host: &dyn Host, id: &str) -> Result<Value, String> {
         return Err(wrong_type("documents", id, DOCUMENT));
     }
     if view["content"]["sha256"].is_string() {
-        return Ok(view);
+        let media = view["content"]["mediaType"].as_str().unwrap_or_default();
+        if PRINTABLE
+            .iter()
+            .any(|p| media.to_lowercase().starts_with(p))
+        {
+            return Ok(view);
+        }
+        return Err(error(
+            "post.not_printable",
+            "the document is of a kind nobody can print",
+            json!({ "id": id, "mediaType": media }),
+            "hand in a PDF, an image, a text or an office document",
+        ));
     }
     Err(error(
         "post.no_content",
@@ -243,6 +282,16 @@ pub fn submit(host: &dyn Host, params: &Value) -> Result<Value, String> {
         Value::Array(a) if (1..=MAX_LETTERS).contains(&a.len()) => a,
         _ => return Err(bad_params("letters", "give a list of 1 to 20 letters")),
     };
+    let copies: usize = letters
+        .iter()
+        .map(|l| l["documents"].as_array().map_or(0, Vec::len))
+        .sum();
+    if copies > MAX_COPIES {
+        return Err(bad_params(
+            "documents",
+            "give at most 40 documents in one call",
+        ));
+    }
     let sys = host.carrier(SYSTEM)?;
     let sys = sys.as_ref();
     // letters are handed in one call after the other, so a key is never used twice
@@ -310,30 +359,47 @@ fn submit_one(
 
     let topic = correspondence::topic_param(params)?;
     let mut members = correspondence::ids_param(params, "members")?;
+    if topic.is_empty() && !members.is_empty() && !is_office(host)? {
+        return Err(bad_params(
+            "members",
+            "only whoever handles the post names who reads the main correspondence; name a topic as well",
+        ));
+    }
     if confidential {
-        let s = sender.as_ref().ok_or_else(|| {
-            bad_params(
-                "sender",
-                "name who sends the confidential letter: they print it and hand it in closed",
-            )
-        })?;
+        if topic.is_empty() {
+            return Err(bad_params(
+                "topic",
+                "a confidential letter goes to a correspondence of its own: name its topic",
+            ));
+        }
+        let hint = "name the person who sends the confidential letter: they print it and hand it in closed";
+        let s = sender.as_ref().ok_or_else(|| bad_params("sender", hint))?;
+        if !sys.may(s, "read@base:PersonAccount")? {
+            return Err(bad_params("sender", hint));
+        }
         // never the default members
         if !members.contains(s) {
             members.push(s.clone());
         }
     }
     let opened = correspondence::find_or_open(sys, &party, &topic, &members)?;
+    if confidential && opened.created {
+        sys.order(&json!([{ "op": "update", "id": opened.id, "types": { CORRESPONDENCE: { "confidential": true } } }]))?;
+    }
     let target = sys.get(&opened.id)?;
     refuse_closed(&opened.id, &target, today)?;
-    if let Some(s) = sender.as_ref().filter(|_| confidential && !opened.created)
-        && !belongs(sys, s, &all_ends(sys, &opened.id, "members")?)?
-    {
-        return Err(error(
-            "post.sender_not_member",
-            "the sender does not read this correspondence, and sending gives nobody the right to",
-            json!({ "sender": s }),
-            "name a topic of its own for the confidential letter, and its members",
-        ));
+    if let Some(s) = sender.as_ref().filter(|_| confidential) {
+        let marked = attrs(&target, CORRESPONDENCE).and_then(|a| a.get("confidential")?.as_bool())
+            == Some(true);
+        if !marked || !belongs(sys, s, &all_ends(sys, &opened.id, "members")?)? {
+            // one answer for both, so that it does not tell who reads what
+            return Err(error(
+                "post.topic_taken",
+                "this topic cannot be used for the confidential letter",
+                json!({ "topic": topic }),
+                "name another topic for the confidential letter",
+            ));
+        }
     }
     let own = one_ref(&target, "room").ok_or("the correspondence has no room")?;
 
@@ -383,7 +449,8 @@ fn submit_one(
         None => SEND,
     };
     sys.order(&Value::Array(task(&id, &sys.get(&id)?, Some(todo))))?;
-    Ok(json!({ "id": id, "created": true, "state": "to_send", "correspondence": opened.id }))
+    Ok(json!({ "id": id, "created": true, "state": "to_send",
+        "correspondence": opened.id, "opened": opened.created }))
 }
 
 /// The answer to a key used before: the line there is, if it is the same letter.
@@ -404,7 +471,9 @@ fn same_letter(
         .map(|d| sys.get(d))
         .collect::<Result<_, _>>()?;
     if to.as_deref() != Some(party)
-        || attr_str(&line, OUTGOING, "addressText") != Some(address)
+        || attr_str(&line, OUTGOING, "submittedAddress")
+            .or_else(|| attr_str(&line, OUTGOING, "addressText"))
+            != Some(address)
         || checksums(&copies) != checksums(documents)
     {
         return Err(error(
@@ -416,7 +485,7 @@ fn same_letter(
     }
     Ok(
         json!({ "id": id, "created": false, "state": attr_str(&line, OUTGOING, "state"),
-        "correspondence": correspondence }),
+        "correspondence": correspondence, "opened": false }),
     )
 }
 
@@ -567,6 +636,19 @@ pub fn reject_letter(host: &dyn Host, params: &Value) -> Result<Value, String> {
     Ok(json!({ "state": "rejected" }))
 }
 
+/// Other modules count from the day of sending, so it changes only on the day it was recorded.
+fn same_day(id: &str, line: &Value, today: &str) -> Result<(), String> {
+    if attr_str(line, OUTGOING, "recordedOn") == Some(today) {
+        return Ok(());
+    }
+    Err(error(
+        "post.too_late",
+        "a letter recorded as sent is corrected only on the day it was recorded",
+        json!({ "id": id }),
+        "write the letter again if it has to go once more",
+    ))
+}
+
 /// Operation `correctLetter`: the address and the way of sending before the letter is sent; the day
 /// of sending on the day it was recorded, because other modules count from it afterwards.
 pub fn correct_letter(host: &dyn Host, params: &Value) -> Result<Value, String> {
@@ -575,10 +657,14 @@ pub fn correct_letter(host: &dyn Host, params: &Value) -> Result<Value, String> 
     let (id, line) = office_line(host, sys, params)?;
     let today = Clock::read(sys)?.today;
     let (address, method) = (address_param(params)?, method_param(params)?);
-    let day = day_param(params, "sentOn", &today)?;
+    let day = sent_param(params, &today)?;
     let mut values = Map::new();
     let before = address.is_some() || method.is_some();
     if let Some(a) = address {
+        if attr_str(&line, OUTGOING, "submittedAddress").is_none() {
+            let handed_in = attr_str(&line, OUTGOING, "addressText");
+            values.insert("submittedAddress".into(), json!(handed_in));
+        }
         values.insert("addressText".into(), json!(a));
     }
     if let Some(m) = method {
@@ -606,14 +692,7 @@ pub fn correct_letter(host: &dyn Host, params: &Value) -> Result<Value, String> 
                 "the day of sending is corrected once the letter is recorded as sent",
             ));
         }
-        if attr_str(&line, OUTGOING, "recordedOn") != Some(today.as_str()) {
-            return Err(error(
-                "post.too_late",
-                "the day of sending is corrected only on the day it was recorded",
-                json!({ "id": id }),
-                "ask the tenant administrator",
-            ));
-        }
+        same_day(&id, &line, &today)?;
         let number = attr_str(&line, OUTGOING, "number").unwrap_or_default();
         if number.get(2..6) != day.get(..4) {
             return Err(bad_params(
@@ -655,7 +734,7 @@ pub fn record_sent(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let sys = host.carrier(SYSTEM)?;
     let sys = sys.as_ref();
     let today = Clock::read(sys)?.today;
-    let day = day_param(params, "sentOn", &today)?.unwrap_or_else(|| today.clone());
+    let day = sent_param(params, &today)?.unwrap_or_else(|| today.clone());
     // the counter is held before the line
     let number = next_number(sys, Book::Outgoing, year(&day)?)?;
     let (id, line) = office_line(host, sys, params)?;
@@ -731,8 +810,8 @@ fn freeze(sys: &dyn Host, id: &str) -> Result<bool, String> {
     Ok(ready)
 }
 
-/// Operation `voidSent`: recorded as sent by mistake. The line stays with its number, the key is
-/// free again, and nothing is left to do with it.
+/// Operation `voidSent`: recorded as sent by mistake, noticed on the same day. The line stays with
+/// its number but without a day of sending, the key is free again, and nothing is left to do with it.
 pub fn void_sent(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let reason = needed(params, "reason")?;
     let sys = host.carrier(SYSTEM)?;
@@ -745,10 +824,16 @@ pub fn void_sent(host: &dyn Host, params: &Value) -> Result<Value, String> {
             "only a letter recorded as sent is voided; give one still to be sent back",
         ));
     }
+    let clock = Clock::read(sys)?;
+    same_day(&id, &line, &clock.today)?;
     let mut ops = vec![
         json!({ "op": "attach", "id": id, "type": VOIDED,
-            "values": { "voidedReason": reason, "voidedAt": Clock::read(sys)?.now } }),
-        update(&id, json!({ "state": "voided", "submissionKey": null })),
+            "values": { "voidedReason": reason, "voidedAt": clock.now } }),
+        // without a day no other module takes it for sent
+        update(
+            &id,
+            json!({ "state": "voided", "submissionKey": null, "sentOn": null }),
+        ),
     ];
     for p in open_proofs(sys, &id)? {
         ops.push(proof_update(&p, json!({ "askOn": null })));
@@ -885,7 +970,9 @@ pub fn tend(sys: &dyn Host) -> Result<Value, String> {
     }
     let mut asked = 0;
     for p in ids(PROOF, "@post:proofDue")? {
-        let id = one_ref(&sys.get(&p)?, "outgoing").ok_or("a proof belongs to no letter")?;
+        let Some(id) = one_ref(&sys.get(&p)?, "outgoing") else {
+            continue;
+        };
         let line = held(sys, &id)?;
         let mut ops = vec![proof_update(&p, json!({ "askOn": null }))];
         // filed, waived or voided while this run waited for the line
@@ -904,7 +991,7 @@ pub fn tend(sys: &dyn Host) -> Result<Value, String> {
 
 // ---------- hooks ----------
 
-/// Hook `guardOutgoing` (phase `before`): lines are written by the module's operations only. The
+/// Hook `guardOutgoing` (phase `before`): lines and their proofs are written by the module's operations only. The
 /// one exception is `about`, by the account that handed the letter in.
 pub fn guard_outgoing(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let sys = host.carrier(SYSTEM)?;
@@ -944,9 +1031,10 @@ pub fn check_outgoing(sys: &dyn Host, params: &Value) -> Result<Value, String> {
             ));
         }
         let line = sys.get(id)?;
-        let sent = state_is(&line, &["sent", "returned", "voided"]);
-        let complete = ["number", "sentOn"].map(|k| attr_str(&line, OUTGOING, k).is_some());
-        let mut wrong = complete != [sent; 2];
+        let sent = state_is(&line, &["sent", "returned"]);
+        let numbered = sent || state_is(&line, &["voided"]);
+        let has = |k: &str| attr_str(&line, OUTGOING, k).is_some();
+        let mut wrong = has("number") != numbered || has("sentOn") != sent;
         if is_confidential(&line) {
             for d in all_ends(sys, id, "enclosures")? {
                 wrong |= sys.get(&d)?["rooms"]

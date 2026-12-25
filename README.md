@@ -32,14 +32,14 @@ correspondences, changing readers, taking in scans, numbering, correcting and vo
 | `undoFiling` | `incoming`, `reason` | members of the correspondence; profile `postOffice` within `undoDays` | `{state}` |
 | `correctLine` | `incoming`, `receivedOn?`, `subject?`, `confirmReceipt?` | profile `postOffice` | `{id}` |
 | `voidLetter` | `incoming`, `reason` | profile `postOffice` | `{state}` |
-| `submit` | `letters`, a list of at most 20, or one letter by itself (see below) | profile `member`; for a module's account `submitter` | `{letters: [{id, created, state, correspondence}]}` |
+| `submit` | `letters`, a list of at most 20, or one letter by itself (see below) | profile `member`; for a module's account `submitter` | `{letters: [{id, created, state, correspondence, opened}]}` |
 | `withdraw` | `outgoing`, `reason?` | whoever handed it in or sends it | `{state}` |
 | `markPrinted` | `outgoing`, `again?` | profile `postOffice`; a confidential letter: its sender | `{id}` |
 | `recordSent` | `outgoing`, `method?`, `sentOn?`, `trackingNumber?` | profile `postOffice` | `{number, correspondence}` |
 | `rejectLetter` | `outgoing`, `reason` | profile `postOffice` | `{state}` |
 | `sortOut` | `outgoing` | profile `postOffice` | `{state}` |
 | `correctLetter` | `outgoing`, `addressText?`, `method?`, `sentOn?` | profile `postOffice` | `{id}` |
-| `fileProof` | `outgoing`, `document` or `waivedReason`, `receivedOn?`, `trackingNumber?` | profile `postOffice` | `{id}` |
+| `fileProof` | `outgoing`, `document` or `waivedReason`, `receivedOn?`, `trackingNumber?` | profile `postOffice` | `{id}` of the proof |
 | `voidSent` | `outgoing`, `reason` | profile `postOffice` | `{state}` |
 
 An existing correspondence is found, not changed: `members` counts only for a new one. Without
@@ -70,13 +70,13 @@ A letter for `submit`:
 
 | Field | Needed | Meaning |
 |---|---|---|
-| `documents` | yes | IDs of 1 to 20 finished documents the caller reads; the module sends copies, the originals stay as they are |
+| `documents` | yes | IDs of 1 to 20 finished documents the caller reads, at most 40 in one call: PDF, images, texts or office documents, no archives; the module sends copies, the originals stay as they are |
 | `recipient` | yes | a person or company the caller reads; the letter goes to the correspondence with it |
 | `addressText` | yes | the address on the envelope, with line breaks |
 | `subject` | yes | shown in the book |
 | `concerns` | for modules | IDs of the objects the letter belongs to; only a module's account names them |
-| `submissionKey` | for modules | a key of the caller's own: a second call with it answers the line there is (`created: false`), or `post.key_used` if recipient, address or documents differ |
-| `topic`, `members` | no | for a correspondence of its own and its readers, as in `openCorrespondence` |
+| `submissionKey` | for modules | a key of the caller's own: a second call with it answers the line there is (`created: false`), or `post.key_used` if recipient, address or documents differ (a correction by the post office does not count) |
+| `topic`, `members` | no | for a correspondence of its own and its readers, as in `openCorrespondence`; without `topic` only the profile `postOffice` names `members` |
 | `method` | no | `letter` (default), `registered_drop`, `registered_handover`, `registered_receipt`, `courier`, `messenger` |
 | `sender` | no | the account the letter is from; a person is the sender of their own letters |
 | `confidential` | no | see below |
@@ -92,14 +92,16 @@ messengers the module asks for the proof `proofDays` after sending.
 `post:submit` from an operation. The module `post` calls nobody back. The line points at your object
 with `about`; seen from your object that end is `outgoingPost`, so a filter of yours may say
 `outgoingPost.sentOn < today()`. The named filters `@post:sent`, `@post:rejected` and
-`@post:returned` list lines. Until the end of the day of recording the post office may correct
-`sentOn`; afterwards it stands. Do not freeze your object before the letter is sent.
+`@post:returned` list lines. On the day of recording the post office may correct
+`sentOn` or void the line, which empties `sentOn`; from the next day on it stands. Do not freeze your object before the letter is sent.
 
 **Confidential letters** never lie where the post office reads them: the copies go to the
 correspondence at once, the book shows only the recipient and the word `confidential`, and the sender
-prints the letter and hands it in closed (`markPrinted`). The default members never read a
-correspondence opened for it. If the sender does not read the correspondence there is, the letter
-needs a `topic` of its own (`post.sender_not_member`).
+prints the letter and hands it in closed (`markPrinted`). Such a letter
+needs a `topic`: it opens a correspondence marked as confidential, read by the sender and the
+`members` named, never by the default members. An existing one is used only if it is marked and the
+sender reads it; otherwise the answer is `post.topic_taken`. The post office sees its name with the
+topic, so choose a topic that gives nothing away.
 
 **Who else reads the letters.** A right at the root room acts in every room below it. Whoever holds
 `dms:reader` or `dms:clerk` at the root reads the letters of every correspondence. Give wide reading

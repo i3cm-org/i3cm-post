@@ -52,7 +52,7 @@ pub(crate) fn needed(params: &Value, name: &str) -> Result<String, String> {
 }
 
 /// Whether the caller handles the post: whoever may open correspondences may file into them.
-fn is_office(host: &dyn Host) -> Result<bool, String> {
+pub(crate) fn is_office(host: &dyn Host) -> Result<bool, String> {
     let directory = module_room(host, ROOM_DIRECTORY)?;
     host.may(&directory, "create@post:Correspondence")
 }

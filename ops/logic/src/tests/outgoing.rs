@@ -367,7 +367,11 @@ fn a_letter_given_back_goes_to_its_sender() {
 #[test]
 fn a_confidential_letter_never_lies_where_the_office_reads() {
     let k = office();
-    let id = line(&k, "ben", with(json!({ "confidential": true })));
+    let id = line(
+        &k,
+        "ben",
+        with(json!({ "confidential": true, "topic": "Staff" })),
+    );
     let c = copy_of(&k, &id);
     assert_eq!(k.obj(&c).rooms, [room(&k, &id)]);
     assert_eq!(k.obj(&id).attrs["subject"], "confidential");
@@ -389,24 +393,97 @@ fn a_confidential_letter_never_lies_where_the_office_reads() {
 }
 
 #[test]
-fn a_confidential_letter_opens_no_correspondence_to_its_sender() {
+fn a_confidential_letter_goes_only_where_it_is_meant_to() {
     let k = office();
-    line(&k, "dora", one());
-    let secret = |extra: Value| {
-        let mut v = with(json!({ "confidential": true }));
-        for (n, x) in extra.as_object().unwrap() {
-            v[n] = x.clone();
-        }
-        hand_in(&k, "ben", v)
+    let secret = |who: &str, topic: &str| {
+        let v = json!({ "confidential": true, "topic": topic });
+        hand_in(&k, who, with(v))
     };
-    assert_eq!(error_id(secret(json!({}))), "post.sender_not_member");
-    assert!(secret(json!({ "topic": "Staff" })).is_ok());
-    let r = hand_in(&k, "dunning", {
-        let mut v = reminder("s");
+    assert_eq!(error_id(secret("ben", "")), "post.bad_params");
+    // the office opened this one and reads it, and so does ben
+    let open = json!({ "withCompany": "city", "topic": "Plans", "members": ["office", "ben"] });
+    k.call("office", "openCorrespondence", open).unwrap();
+    assert_eq!(error_id(secret("ben", "Plans")), "post.topic_taken");
+    assert_eq!(secret("ben", "Staff").unwrap()["opened"], true);
+    assert_eq!(secret("ben", "Staff").unwrap()["opened"], false);
+    // dora does not read it, and learns no more than that
+    assert_eq!(error_id(secret("dora", "Staff")), "post.topic_taken");
+    // a module names the person who prints it; a group cannot
+    let by_module = |sender: Value, key: &str| {
+        let mut v = reminder(key);
         v["confidential"] = json!(true);
-        v
-    });
+        v["topic"] = json!(key);
+        v["sender"] = sender;
+        hand_in(&k, "dunning", v)
+    };
+    assert_eq!(error_id(by_module(Value::Null, "a")), "post.bad_params");
+    assert_eq!(error_id(by_module(json!("staff"), "b")), "post.bad_params");
+    assert!(by_module(json!("dora"), "c").is_ok());
+}
+
+#[test]
+fn only_the_office_names_who_reads_the_main_correspondence() {
+    let k = office();
+    let name = |who: &str, v: Value| hand_in(&k, who, with(v));
+    let alone = json!({ "members": ["ben"] });
+    assert_eq!(error_id(name("ben", alone.clone())), "post.bad_params");
+    assert!(name("ben", json!({ "members": ["ben"], "topic": "Plans" })).is_ok());
+    assert!(name("office", alone).is_ok());
+}
+
+#[test]
+fn an_archive_is_no_letter_and_a_call_has_its_limit() {
+    let k = office();
+    k.state
+        .borrow_mut()
+        .contents
+        .insert("empty".into(), "zip".into());
+    let r = hand_in(&k, "ben", with(json!({ "documents": ["empty"] })));
+    assert_eq!(error_id(r), "post.not_printable");
+    let many: Vec<Value> = (0..3)
+        .map(|i| {
+            let mut v = reminder(&i.to_string());
+            v["documents"] = json!(vec!["pdf"; 14]);
+            v
+        })
+        .collect();
+    let r = k.call("dunning", "submit", json!({ "letters": many }));
     assert_eq!(error_id(r), "post.bad_params");
+}
+
+#[test]
+fn a_corrected_address_does_not_lose_the_key() {
+    let k = office();
+    let id = line(&k, "dunning", reminder("r-1"));
+    for a in ["2 Main Street", "3 Main Street"] {
+        let fix = json!({ "addressText": a });
+        on(&k, "office", "correctLetter", &id, fix).unwrap();
+    }
+    let again = hand_in(&k, "dunning", reminder("r-1")).unwrap();
+    assert_eq!(
+        (&again["id"], &again["created"]),
+        (&json!(id), &json!(false))
+    );
+}
+
+#[test]
+fn a_module_writes_neither_proofs_nor_who_sent_a_letter() {
+    let k = office();
+    let id = line(&k, "ben", with(json!({ "method": "messenger" })));
+    on(&k, "office", "recordSent", &id, json!({})).unwrap();
+    let proof = k.refs(&id, "proofs").remove(0);
+    for op in [
+        json!({ "op": "update", "id": proof, "types": { PROOF: { "waivedReason": "x" } } }),
+        json!({ "op": "link", "reference": "post:Proof.document", "from": proof, "to": "pdf" }),
+        json!({ "op": "link", "reference": "post:Outgoing.sentBy", "from": id, "to": "club" }),
+        json!({ "op": "unlink", "id": id, "end": "sentBy", "target": "office" }),
+    ] {
+        assert_eq!(
+            error_id(k.plain("club", json!([op]))),
+            "post.line_reserved",
+            "{op}"
+        );
+    }
 }
 
 #[test]
@@ -477,7 +554,7 @@ fn the_day_of_sending_is_corrected_on_the_same_day() {
     let proof = k.refs(&id, "proofs").remove(0);
     assert_eq!(k.obj(&proof).attrs["askOn"], "2027-01-02");
     assert_eq!(
-        error_id(fix(json!({ "sentOn": "2025-12-31" }))),
+        error_id(fix(json!({ "sentOn": "2026-11-20" }))),
         "post.bad_params"
     );
     assert_eq!(
@@ -508,9 +585,14 @@ fn a_voided_letter_keeps_its_number_and_frees_its_key() {
     .unwrap();
     assert_eq!(state(&k, &id), "voided");
     assert_eq!(k.obj(&id).attrs["number"], "A-2026-0001");
+    assert_eq!(k.obj(&id).attrs["sentOn"], Value::Null);
+    let late = line(&k, "ben", one());
+    on(&k, "office", "recordSent", &late, json!({})).unwrap();
     day(&k, "2027-02-01");
     assert_eq!(tend(&k)["asked"], 0);
     assert_ne!(line(&k, "dunning", reminder("r-1")), id);
+    let r = on(&k, "office", "voidSent", &late, json!({ "reason": "x" }));
+    assert_eq!(error_id(r), "post.too_late");
 }
 
 #[test]
