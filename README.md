@@ -98,7 +98,8 @@ correspondences, and attaches `post:Suggestion` to the line in an order of its o
 For a sender not known yet it gives `suggestedName` and `suggestedAddress` in place of the link. A
 suggestion files nothing. The post office accepts one by calling `fileLetter` with the correspondence
 it has seen in the suggestion, so a suggestion changed in the meantime sends no letter elsewhere.
-Filing or voiding a line takes the suggestion off. The agent does not read a letter that has been
+Filing or voiding a line takes the suggestion off. A suggestion whose correspondence was deleted is
+found by the filter again: link another correspondence to it, or detach it first. The agent does not read a letter that has been
 filed, but it reads the whole book of incoming letters, with senders, subjects and filings.
 
 ## Outgoing letters

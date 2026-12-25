@@ -635,4 +635,7 @@ fn a_suggestion_that_lost_its_correspondence_stops_nothing() {
     drop(s);
     let day = json!({ "incoming": id, "receivedOn": "2026-12-23" });
     k.call("office", "correctLine", day).unwrap();
+    // nor whoever writes the line without the module, such as the task at it
+    let done = json!([{ "op": "update", "id": id, "types": { "tasks:Task": { "subject": "x" } } }]);
+    k.plain("office", done).unwrap();
 }

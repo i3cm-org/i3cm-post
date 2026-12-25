@@ -888,7 +888,7 @@ pub fn check_incoming(sys: &dyn Host, params: &Value) -> Result<Value, String> {
                 "file and take back letters with fileLetter and undoFiling",
             ));
         }
-        check_suggestion(id, &line, only_ours(sys, entry))?;
+        check_suggestion(id, &line, entry)?;
         // here the placement rules have been applied
         if let Some(document) = one_ref(&line, "document").filter(|_| filed)
             && let Some(room) = still_in_channel(sys, &document)?
@@ -899,18 +899,10 @@ pub fn check_incoming(sys: &dyn Host, params: &Value) -> Result<Value, String> {
     Ok(json!({}))
 }
 
-/// Whether nobody but the module wrote the object of an entry in the order.
-fn only_ours(sys: &dyn Host, entry: &Value) -> bool {
-    let me = json!(sys.me());
-    match entry["by"].as_array() {
-        Some(by) => by.iter().all(|x| *x == me),
-        None => entry["by"] == me,
-    }
-}
-
 /// What an agent or a person suggests is data they write themselves, so its form is checked here.
-/// The module's own orders pass with a suggestion that has lost its correspondence meanwhile.
-fn check_suggestion(id: &str, line: &Value, ours: bool) -> Result<(), String> {
+/// Where the letter belongs is asked for only when the suggestion is attached: one that has lost its
+/// correspondence since then stops nobody who works on the line.
+fn check_suggestion(id: &str, line: &Value, entry: &Value) -> Result<(), String> {
     let Some(suggestion) = attrs(line, SUGGESTION) else {
         return Ok(());
     };
@@ -918,11 +910,8 @@ fn check_suggestion(id: &str, line: &Value, ours: bool) -> Result<(), String> {
         return Err(wrong_state(
             id,
             line,
-            "suggest only for letters nobody has filed; the filter post:toSuggest finds them",
+            "suggest only for letters nobody has filed; the filter post:toSuggest finds their scans",
         ));
-    }
-    if ours {
-        return Ok(());
     }
     let text = |key: &str| suggestion.get(key).and_then(Value::as_str).unwrap_or("");
     for key in ["suggestedName", "suggestedAddress", "reason"] {
@@ -930,8 +919,11 @@ fn check_suggestion(id: &str, line: &Value, ours: bool) -> Result<(), String> {
             return Err(bad_params(key, "give at most 500 characters"));
         }
     }
+    let attached = entry["attached"]
+        .as_array()
+        .is_some_and(|types| types.iter().any(|t| t == SUGGESTION));
     let named = !text("suggestedName").trim().is_empty();
-    if !named && one_ref(line, "suggestedCorrespondence").is_none() {
+    if attached && !named && one_ref(line, "suggestedCorrespondence").is_none() {
         return Err(error(
             "post.empty_suggestion",
             "the suggestion does not say where the letter belongs",

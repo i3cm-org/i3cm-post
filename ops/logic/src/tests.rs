@@ -183,6 +183,8 @@ struct State {
     /// Objects written or created in the open order, with the account that did it.
     touched: BTreeMap<String, BTreeSet<String>>,
     new: BTreeSet<String>,
+    /// Types attached in the open order, by object.
+    attached: BTreeMap<String, Vec<String>>,
     /// Local names used in the open request, kept over every call as the kernel does.
     local: BTreeSet<String>,
     /// A failed `order` dooms the whole order, also when the code goes on.
@@ -445,6 +447,7 @@ impl Kernel {
         }
         s.touched.clear();
         s.new.clear();
+        s.attached.clear();
         s.local.clear();
         s.doomed = None;
         done
@@ -535,7 +538,8 @@ impl Kernel {
                 } else {
                     ["update"]
                 };
-                json!({ "id": id, "deleted": false, "by": by, "kinds": kinds })
+                let attached = self.state.borrow().attached.get(id).cloned();
+                json!({ "id": id, "deleted": false, "by": by, "kinds": kinds, "attached": attached })
             })
             .collect();
         self.check_out(&touched)?;
@@ -963,14 +967,17 @@ impl Handle<'_> {
                     return Err(kernel_error("reference.type_lost", json!({ "id": id })));
                 }
                 let mut s = k.state.borrow_mut();
-                let more = &mut s.objects.get_mut(&id).unwrap().more;
                 // `tasks` marks an open task with a type of its own
                 if attach {
+                    let types = s.attached.entry(id.clone()).or_default();
+                    types.push(t.into());
+                    let more = &mut s.objects.get_mut(&id).unwrap().more;
                     more.insert(t.into(), op["values"].as_object().unwrap().clone());
                     if t == "tasks:Task" {
                         more.insert("tasks:Open".into(), Map::new());
                     }
                 } else {
+                    let more = &mut s.objects.get_mut(&id).unwrap().more;
                     more.remove(t);
                     if t == "tasks:Task" {
                         more.remove("tasks:Open");
