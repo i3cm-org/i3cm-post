@@ -60,6 +60,10 @@ impl Host for Kernel<'_> {
         parse(self.conn().call(op, &params.to_string()))
     }
 
+    fn content_ticket(&self, id: &str) -> Result<String, String> {
+        self.conn().content_ticket(id)
+    }
+
     fn time(&self) -> Result<Value, String> {
         parse(self.conn().tenant_time("{}"))
     }

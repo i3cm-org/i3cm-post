@@ -11,23 +11,23 @@ use crate::correspondence::{self, belongs};
 
 pub const INCOMING: &str = "post:Incoming";
 pub const FILING: &str = "post:Filing";
-const VOIDED: &str = "post:Voided";
-const DOCUMENT: &str = "dms:Document";
-const TASK: &str = "tasks:Task";
+pub(crate) const VOIDED: &str = "post:Voided";
+pub(crate) const DOCUMENT: &str = "dms:Document";
+pub(crate) const TASK: &str = "tasks:Task";
 const ROOM_IN: &str = "post-in";
 /// Whoever files letters; the role of the task "file".
-const ROLE_OFFICE: &str = "post:postOffice";
+pub(crate) const ROLE_OFFICE: &str = "post:postOffice";
 /// The members of the correspondence; the role of the task "confirm".
 const ROLE_CORRESPONDENT: &str = "post:correspondent";
 /// Lines one run of `takeIn` makes; the next run goes on.
 pub const MAX_LINES: usize = 20;
 /// The ends people fill at a task: whoever works on it, whoever is told, what it is about.
 const TASK_ENDS: [&str; 4] = ["assignees", "editor", "escalateTo", "concerns"];
-const MAX_TEXT: usize = 500;
+pub(crate) const MAX_TEXT: usize = 500;
 
 // ---------- parameters and permission ----------
 
-fn id_param<'a>(params: &'a Value, name: &str) -> Result<&'a str, String> {
+pub(crate) fn id_param<'a>(params: &'a Value, name: &str) -> Result<&'a str, String> {
     params[name]
         .as_str()
         .filter(|s| !s.is_empty())
@@ -35,7 +35,7 @@ fn id_param<'a>(params: &'a Value, name: &str) -> Result<&'a str, String> {
 }
 
 /// Text without surplus white space; an empty one counts as missing.
-fn text_param(params: &Value, name: &str) -> Result<Option<String>, String> {
+pub(crate) fn text_param(params: &Value, name: &str) -> Result<Option<String>, String> {
     let text = match &params[name] {
         Value::Null => return Ok(None),
         Value::String(s) => s.split_whitespace().collect::<Vec<_>>().join(" "),
@@ -47,7 +47,7 @@ fn text_param(params: &Value, name: &str) -> Result<Option<String>, String> {
     Ok(Some(text).filter(|t| !t.is_empty()))
 }
 
-fn needed(params: &Value, name: &str) -> Result<String, String> {
+pub(crate) fn needed(params: &Value, name: &str) -> Result<String, String> {
     text_param(params, name)?.ok_or_else(|| bad_params(name, "give a text"))
 }
 
@@ -57,7 +57,7 @@ fn is_office(host: &dyn Host) -> Result<bool, String> {
     host.may(&directory, "create@post:Correspondence")
 }
 
-fn need_office(host: &dyn Host) -> Result<(), String> {
+pub(crate) fn need_office(host: &dyn Host) -> Result<(), String> {
     if is_office(host)? {
         return Ok(());
     }
@@ -80,7 +80,7 @@ fn need_line(host: &dyn Host, id: &str) -> Result<(), String> {
 }
 
 /// The line as the order before this one left it.
-fn held(sys: &dyn Host, id: &str) -> Result<Value, String> {
+pub(crate) fn held(sys: &dyn Host, id: &str) -> Result<Value, String> {
     hold(sys, id)?;
     sys.get(id)
 }
@@ -116,7 +116,7 @@ fn need_filing(sys: &dyn Host, line: &str) -> Result<(String, Value, String), St
     Ok((filing, view, correspondence))
 }
 
-fn room_of(sys: &dyn Host, correspondence: &str) -> Result<String, String> {
+pub(crate) fn room_of(sys: &dyn Host, correspondence: &str) -> Result<String, String> {
     one_ref(&sys.get(correspondence)?, "room")
         .ok_or_else(|| "the correspondence has no room".into())
 }
@@ -171,7 +171,7 @@ fn task(id: &str, view: &Value, todo: Todo) -> Vec<Value> {
 }
 
 /// Unlinks whoever is named at the task of a line.
-fn released(id: &str, view: &Value) -> Vec<Value> {
+pub(crate) fn released(id: &str, view: &Value) -> Vec<Value> {
     TASK_ENDS
         .iter()
         .filter(|end| one_ref(view, end).is_some())
@@ -231,7 +231,7 @@ pub fn note_letter(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let sys = host.carrier(SYSTEM)?;
     let sys = sys.as_ref();
     let today = Clock::read(sys)?.today;
-    let received = day_param(params, &today)?.unwrap_or(today);
+    let received = day_param(params, "receivedOn", &today)?.unwrap_or(today);
     let number = next_number(sys, Book::Incoming, year(&received)?)?;
     let values = json!({ "number": number, "receivedOn": received, "partyText": from,
         "subject": subject, "note": note, "state": "noted" });
@@ -275,14 +275,7 @@ pub fn file_letter(host: &dyn Host, params: &Value) -> Result<Value, String> {
             CORRESPONDENCE,
         ));
     }
-    if attr_str(&target, CORRESPONDENCE, "closedOn").is_some_and(|d| d <= clock.today.as_str()) {
-        return Err(error(
-            "post.closed",
-            "the correspondence is closed and takes no new letters",
-            json!({ "id": correspondence }),
-            "name another correspondence, or ask the manager of the post to open it again",
-        ));
-    }
+    refuse_closed(&correspondence, &target, &clock.today)?;
 
     let asked = |view: &Value, t: &str| {
         attrs(view, t).and_then(|a| a.get("confirmReceipt")?.as_bool()) == Some(true)
@@ -321,6 +314,19 @@ pub fn file_letter(host: &dyn Host, params: &Value) -> Result<Value, String> {
     Ok(json!({ "correspondence": correspondence, "opened": opened, "unconfirmed": confirm }))
 }
 
+/// A closed correspondence takes no letters in either direction.
+pub(crate) fn refuse_closed(id: &str, view: &Value, today: &str) -> Result<(), String> {
+    if attr_str(view, CORRESPONDENCE, "closedOn").is_none_or(|d| d > today) {
+        return Ok(());
+    }
+    Err(error(
+        "post.closed",
+        "the correspondence is closed and takes no new letters",
+        json!({ "id": id }),
+        "name another correspondence, or ask the manager of the post to open it again",
+    ))
+}
+
 /// The correspondent's name without the topic.
 fn party_name(sys: &dyn Host, correspondence: &Value) -> Result<String, String> {
     let party = one_ref(correspondence, "withPerson")
@@ -331,7 +337,7 @@ fn party_name(sys: &dyn Host, correspondence: &Value) -> Result<String, String> 
 
 /// Takes a letter from one room to another; other rooms it lies in stay. The images and parts that
 /// `dms` keeps beside it follow.
-fn relocate(
+pub(crate) fn relocate(
     sys: &dyn Host,
     document: &str,
     view: &Value,
@@ -468,7 +474,7 @@ pub fn correct_line(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let sys = host.carrier(SYSTEM)?;
     let sys = sys.as_ref();
     let mut values = Map::new();
-    if let Some(day) = day_param(params, &Clock::read(sys)?.today)? {
+    if let Some(day) = day_param(params, "receivedOn", &Clock::read(sys)?.today)? {
         values.insert("receivedOn".into(), json!(day));
     }
     if let Some(subject) = text_param(params, "subject")? {
@@ -507,19 +513,16 @@ pub fn correct_line(host: &dyn Host, params: &Value) -> Result<Value, String> {
     Ok(json!({ "id": id }))
 }
 
-/// The day at `receivedOn`, which is not in the future.
-fn day_param(params: &Value, today: &str) -> Result<Option<String>, String> {
-    let Some(day) = text_param(params, "receivedOn")? else {
+/// The day at `name`, which is not in the future.
+pub(crate) fn day_param(params: &Value, name: &str, today: &str) -> Result<Option<String>, String> {
+    let Some(day) = text_param(params, name)? else {
         return Ok(None);
     };
     if day.len() != 10 || days(&day).is_none() {
-        return Err(bad_params("receivedOn", "give a day as YYYY-MM-DD"));
+        return Err(bad_params(name, "give a day as YYYY-MM-DD"));
     }
     if day.as_str() > today {
-        return Err(bad_params(
-            "receivedOn",
-            "give a day that is not in the future",
-        ));
+        return Err(bad_params(name, "give a day that is not in the future"));
     }
     Ok(Some(day))
 }
@@ -605,15 +608,15 @@ pub fn check_incoming(sys: &dyn Host, params: &Value) -> Result<Value, String> {
 
 // ---------- time ----------
 
-struct Clock {
+pub(crate) struct Clock {
     /// Now, RFC 3339 in UTC.
-    now: String,
+    pub now: String,
     /// The day in the tenant's time zone.
-    today: String,
+    pub today: String,
 }
 
 impl Clock {
-    fn read(host: &dyn Host) -> Result<Self, String> {
+    pub fn read(host: &dyn Host) -> Result<Self, String> {
         let t = host.time()?;
         let part = |k: &str| {
             t[k].as_str()
@@ -627,7 +630,7 @@ impl Clock {
     }
 }
 
-fn year(day: &str) -> Result<u16, String> {
+pub(crate) fn year(day: &str) -> Result<u16, String> {
     day.get(..4)
         .and_then(|y| y.parse().ok())
         .ok_or_else(|| "a day without a year".into())

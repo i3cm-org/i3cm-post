@@ -53,7 +53,7 @@ fn not_permitted(description: &str, params: Value, hint: &str) -> String {
 // ---------- parameters ----------
 
 /// A list of IDs in the kernel's spelling (lower case) without repetitions; missing is empty.
-fn ids_param(params: &Value, name: &str) -> Result<Vec<String>, String> {
+pub(crate) fn ids_param(params: &Value, name: &str) -> Result<Vec<String>, String> {
     let bad = || bad_params(name, "give a list of IDs of accounts or groups, at most 50");
     let list = match &params[name] {
         Value::Null => return Ok(vec![]),
@@ -99,6 +99,20 @@ fn party_param(host: &dyn Host, params: &Value) -> Result<Party, String> {
     Ok(Party { id, company, name })
 }
 
+/// The person or company at `name`, read as the caller.
+pub(crate) fn recipient(host: &dyn Host, params: &Value, name: &str) -> Result<Party, String> {
+    let id = crate::incoming::id_param(params, name)?;
+    let view = host.get(id)?;
+    let company = attrs(&view, COMPANY).is_some();
+    let shown = name_of(&view).ok_or_else(|| wrong_type(name, id, PERSON))?;
+    let id = view["id"].as_str().ok_or("the object has no ID")?.into();
+    Ok(Party {
+        id,
+        company,
+        name: shown,
+    })
+}
+
 /// The name shown of a person (`Last, First`) or a company.
 pub(crate) fn name_of(view: &Value) -> Option<String> {
     if let Some(name) = attr_str(view, COMPANY, "name") {
@@ -111,7 +125,7 @@ pub(crate) fn name_of(view: &Value) -> Option<String> {
     })
 }
 
-fn topic_param(params: &Value) -> Result<String, String> {
+pub(crate) fn topic_param(params: &Value) -> Result<String, String> {
     let topic = match &params["topic"] {
         Value::Null => String::new(),
         Value::String(s) => tidy(s),
@@ -124,7 +138,7 @@ fn topic_param(params: &Value) -> Result<String, String> {
 }
 
 /// Refuse unless every ID is an account or a group.
-fn check_carriers(sys: &dyn Host, ids: &[String]) -> Result<(), String> {
+pub(crate) fn check_carriers(sys: &dyn Host, ids: &[String]) -> Result<(), String> {
     for id in ids {
         if !sys.may(id, "read@base:Carrier")? {
             return Err(error(

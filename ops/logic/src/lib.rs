@@ -23,6 +23,7 @@ use std::sync::{
 mod correspondence;
 mod counter;
 mod incoming;
+mod outgoing;
 mod settings;
 #[cfg(test)]
 mod tests;
@@ -35,6 +36,10 @@ pub use counter::{Book, next_number};
 pub use incoming::{
     FILING, INCOMING, MAX_LINES, check_incoming, confirm_receipt, correct_line, file_letter,
     guard_line, note_letter, take_in, undo_filing, void_letter,
+};
+pub use outgoing::{
+    MAX_LETTERS, OUTGOING, PROOF, check_outgoing, correct_letter, file_proof, guard_outgoing,
+    mark_printed, record_sent, reject_letter, sort_out, submit, tend, void_sent, withdraw,
 };
 pub use settings::set_up;
 
@@ -72,6 +77,8 @@ pub trait Host {
     fn may(&self, id: &str, art: &str) -> Result<bool, String>;
     /// An operation of another module (`ns:op`), in the same order and identity.
     fn call(&self, op: &str, params: &Value) -> Result<Value, String>;
+    /// A ticket for the content of an object, to attach the same content to another one.
+    fn content_ticket(&self, id: &str) -> Result<String, String>;
     /// `{now, today}`: now in UTC and the day in the tenant's time zone.
     fn time(&self) -> Result<Value, String>;
     /// A handle acting as one of the module's accounts.
@@ -82,8 +89,16 @@ pub trait Host {
 fn status_of(id: &str) -> u16 {
     match id {
         "post.not_permitted" => 404,
-        "post.not_set_up" | "post.group_missing" | "post.wrong_state" | "post.closed"
-        | "post.too_late" | "post.letter_stays" | "post.channel_gone" => 409,
+        "post.not_set_up"
+        | "post.group_missing"
+        | "post.wrong_state"
+        | "post.closed"
+        | "post.too_late"
+        | "post.letter_stays"
+        | "post.channel_gone"
+        | "post.already_printed"
+        | "post.key_used"
+        | "post.no_proof_expected" => 409,
         "post.no_default_members"
         | "post.last_member"
         | "post.members_missing"
@@ -92,6 +107,9 @@ fn status_of(id: &str) -> u16 {
         | "post.only_by_operation"
         | "post.filing_mismatch"
         | "post.line_reserved"
+        | "post.no_content"
+        | "post.sender_not_member"
+        | "post.outgoing_mismatch"
         | "post.too_many_groups" => 422,
         _ => 400,
     }
@@ -136,6 +154,18 @@ pub fn dispatch(host: &dyn Host, op: &str, params: &Value) -> Result<Value, Stri
         "voidLetter" => void_letter(host, params),
         "guardLine" => guard_line(host, params),
         "checkIncoming" => check_incoming(host, params),
+        "submit" => submit(host, params),
+        "withdraw" => withdraw(host, params),
+        "markPrinted" => mark_printed(host, params),
+        "recordSent" => record_sent(host, params),
+        "rejectLetter" => reject_letter(host, params),
+        "sortOut" => sort_out(host, params),
+        "correctLetter" => correct_letter(host, params),
+        "fileProof" => file_proof(host, params),
+        "voidSent" => void_sent(host, params),
+        "tend" => tend(host),
+        "guardOutgoing" => guard_outgoing(host, params),
+        "checkOutgoing" => check_outgoing(host, params),
         "setUp" => set_up(host),
         other => Err(error(
             "post.unknown_operation",

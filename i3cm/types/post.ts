@@ -88,20 +88,24 @@ export class Outgoing {
   addressText!: string;
   @searchable subject!: string;
   /** What is in the envelope: copies made for sending, frozen when sent. */
-  documents!: Ref<Document, "outgoingLetters">[];
+  enclosures!: Ref<Document, "outgoingLetters">[];
   sender?: Ref<Carrier, "sentLetters">;
   @indexed method!: Enum<"letter" | "registered_drop" | "registered_handover" | "registered_receipt" | "courier" | "messenger">;
   printedAt?: DateTime;
   printedBy?: Ref<Carrier, "printedLetters">;
   @indexed sentOn?: LocalDate;
   sentBy?: Ref<Carrier, "dispatchedLetters">;
+  /** The day it was recorded as sent; only on that day the post office corrects `sentOn`. */
+  recordedOn?: LocalDate;
+  /** Who handed the letter in: a person or the account of a module. */
+  submittedBy?: Ref<Carrier, "submittedLetters">;
   /** The post office sees the line only, never the letter. */
   @indexed confidential?: boolean;
   rejectedReason?: string;
   withdrawnReason?: string;
   /** The object the letter belongs to, such as a reminder of another module. */
-  concerns?: Ref<AnyObject, "outgoingPost">[];
-  /** The key of the module that handed the letter in: the same key never makes a second letter. */
+  about?: Ref<AnyObject, "outgoingPost">[];
+  /** Account and key of whoever handed the letter in: the same key never makes a second letter. */
   @unique @indexed submissionKey?: string;
   @indexed state!: Enum<"to_send" | "rejected" | "stop" | "sent" | "returned" | "voided">;
 }
@@ -115,6 +119,8 @@ export class Proof {
   /** Lies in the correspondence beside the letter; frozen when filed. */
   document?: Ref<Document, "proofOfSending">;
   @indexed receivedOn?: LocalDate;
+  /** The day from which the post office is asked for the proof; emptied once it was asked. */
+  @indexed askOn?: LocalDate;
   /** Why no proof is kept. */
   waivedReason?: string;
 }

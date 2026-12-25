@@ -28,7 +28,9 @@ export const profiles: ProfileDef[] = [
     { sign: "+", art: ["read"], types: ["post:Incoming", "post:Filing", "post:Suggestion", "post:Voided"], room: "post-in" },
     { sign: "+", art: ["read", "write"], types: ["tasks:Task"], room: "post-in" },
     { sign: "+", art: ["read"], types: ["post:Outgoing", "post:Proof", "post:Voided"], room: "post-out" },
+    { sign: "+", art: ["read", "write"], types: ["tasks:Task"], room: "post-out" },
     { sign: "+", art: ["read"], types: ["dms:Document", "dms:Image"], room: "post-dispatch" },
+    { sign: "+", art: ["read", "create"], types: ["post:Outgoing"], room: "post-dispatch" },
     { sign: "+", art: ["read", "create"], types: ["post:Correspondence"], room: "post-directory" },
     { sign: "+", art: ["read"], types: ["base:Person", "base:Company", "base:Carrier"], room: "root" } ] },
   /** Reads the letters of one correspondence and sees the task to confirm a receipt. Assigned only by the module, at the room of a correspondence. */
@@ -49,13 +51,23 @@ export const profiles: ProfileDef[] = [
     { sign: "+", art: ["read"], types: ["post:Incoming", "post:Filing"], room: "post-in" },
     { sign: "+", art: ["read", "create", "write"], types: ["post:Suggestion"], room: "post-in" },
     { sign: "+", art: ["read"], types: ["post:Correspondence"], room: "post-directory" } ] },
-  /** For the accounts of modules that hand in letters: reads the lines, not the letters. */
+  /**
+   * For everyone who hands in letters. `create` at `post-dispatch`, where no line ever lies, is what
+   * `submit` asks for; it shows nothing and makes nothing by itself.
+   */
+  { name: "member", rights: [
+    { sign: "+", art: ["read", "create"], types: ["post:Outgoing"], room: "post-dispatch" } ] },
+  /**
+   * For the accounts of modules that hand in letters: reads the lines, not the letters. `write` is
+   * for `about` at the lines the account handed in; `guardOutgoing` refuses the rest.
+   */
   { name: "submitter", assign: "account", rights: [
-    { sign: "+", art: ["read"], types: ["post:Outgoing"], room: "post-out" } ] },
+    { sign: "+", art: ["read", "create"], types: ["post:Outgoing"], room: "post-dispatch" },
+    { sign: "+", art: ["read", "write"], types: ["post:Outgoing"], room: "post-out" } ] },
   /**
    * Only for the module's account `system`: keeps the correspondences, the settings and the
-   * counters, places a correspondence in its own room, and keeps the book of incoming letters with
-   * the tasks at its lines. It grants nothing. A letter arrives in the room of any channel and moves
+   * counters, places a correspondence in its own room, and keeps both books with the tasks at their
+   * lines. It makes the copies of the letters to be sent, deletes those withdrawn and freezes those sent. It grants nothing. A letter arrives in the room of any channel and moves
    * to a correspondence, so documents are read, placed and removed from the root down. At the root it reads
    * whom a correspondence is with, who its members are and to which groups the caller belongs.
    */
@@ -67,6 +79,12 @@ export const profiles: ProfileDef[] = [
     { sign: "+", art: ["read", "create", "write", "delete"], types: ["tasks:Task"], room: "post-in" },
     { sign: "+", art: ["place"], types: ["post:Correspondence"], room: "post-letters" },
     { sign: "+", art: ["place", "remove"], types: ["post:Incoming", "tasks:Task"], room: "post-letters" },
+    { sign: "+", art: ["read", "create", "write", "delete"], types: ["post:Outgoing", "post:Proof", "post:Voided", "tasks:Task"], room: "post-out" },
+    { sign: "+", art: ["place", "delete"], types: ["post:Outgoing", "tasks:Task"], room: "post-letters" },
+    { sign: "+", art: ["create", "write", "freeze"], types: ["dms:Document"], room: "post-dispatch" },
+    { sign: "+", art: ["create", "write", "freeze"], types: ["dms:Document"], room: "post-letters" },
+    { sign: "+", art: ["delete"], types: ["dms:Document", "dms:Rendition", "dms:UnpackAttempt", "dms:UnpackPendingFailure"], room: "post-dispatch" },
+    { sign: "+", art: ["delete"], types: ["dms:Document", "dms:Rendition", "dms:UnpackAttempt", "dms:UnpackPendingFailure"], room: "post-letters" },
     { sign: "+", art: ["read"], types: ["dms:Document"], room: "root" },
     { sign: "+", art: ["place", "remove"], types: ["dms:Document", "dms:Rendition", "dms:UnpackAttempt", "dms:UnpackPendingFailure"], room: "root" },
     { sign: "+", art: ["read"], types: ["dms:Channel", "post:PostChannel"], room: "root" },
@@ -119,12 +137,28 @@ export const placements = [
  * - `correctLine {incoming, receivedOn?, subject?, confirmReceipt?}` for `postOffice`.
  * - `voidLetter {incoming, reason}` marks a line entered by mistake.
  * - `takeIn` (every minute): a line for each new document in a post channel.
+ * - `submit {letters: [{documents, recipient, addressText, subject, concerns?, submissionKey?, topic?,
+ *   members?, method?, confidential?, sender?}]}`, or one such letter by itself, at most 20: hands in
+ *   letters to be sent on paper, for whoever has the profile `member` or `submitter`; answers
+ *   `{letters: [{id, created, state, correspondence}]}`. Copies are made; the documents stay as they
+ *   are. An account that is no person names `concerns` and `submissionKey`.
+ * - `withdraw {outgoing, reason?}` for whoever handed it in or sends it; answers `{state}`:
+ *   `withdrawn`, or `stop` once it is printed.
+ * - `markPrinted {outgoing, again?}` for `postOffice`, for a confidential letter its sender.
+ * - `recordSent {outgoing, method?, sentOn?, trackingNumber?}` for `postOffice`; answers `{number}`.
+ * - `rejectLetter {outgoing, reason}` gives a letter back; `sortOut {outgoing}` ends a stopped one.
+ * - `correctLetter {outgoing, addressText?, method?, sentOn?}`: address and way before it is sent,
+ *   the day of sending on the day it was recorded.
+ * - `fileProof {outgoing, document | waivedReason, receivedOn?, trackingNumber?}`.
+ * - `voidSent {outgoing, reason}` marks a letter recorded as sent by mistake.
+ * - `tend` (every hour): freezes sent letters `dms` was still working on, asks for proofs.
  * Hook handlers:
  * - `onCorrespondence`: the room, the group and its assignment for a new correspondence; the
  *   memberships follow `members`.
  * - `checkCorrespondence`: the rules on the end state of each order.
  * - `guardLine`: number, sender, state and scan of a line are written by the module only.
  * - `checkIncoming`: the same for the lines of the book of incoming letters.
+ * - `guardOutgoing`, `checkOutgoing`: the same for the book of outgoing letters.
  * - `setUp`: the settings with their defaults.
  */
 export const operations: OperationDef[] = [
@@ -137,6 +171,18 @@ export const operations: OperationDef[] = [
   { name: "correctLine", impersonates: ["system"] },
   { name: "voidLetter", impersonates: ["system"] },
   { name: "takeIn" },
+  { name: "submit", impersonates: ["system"] },
+  { name: "withdraw", impersonates: ["system"] },
+  { name: "markPrinted", impersonates: ["system"] },
+  { name: "recordSent", impersonates: ["system"] },
+  { name: "rejectLetter", impersonates: ["system"] },
+  { name: "sortOut", impersonates: ["system"] },
+  { name: "correctLetter", impersonates: ["system"] },
+  { name: "fileProof", impersonates: ["system"] },
+  { name: "voidSent", impersonates: ["system"] },
+  { name: "tend" },
+  { name: "guardOutgoing", impersonates: ["system"], hookOnly: true },
+  { name: "checkOutgoing", hookOnly: true },
   { name: "guardLine", impersonates: ["system"], hookOnly: true },
   { name: "checkIncoming", hookOnly: true },
   { name: "onCorrespondence", impersonates: ["access"], hookOnly: true },
@@ -152,11 +198,24 @@ export const hooks: HookDef[] = [
   { type: "post:Incoming", on: "link", end: "document", phase: "before", op: "guardLine" },
   { type: "post:Incoming", on: "unlink", end: "document", phase: "before", op: "guardLine" },
   { type: "post:Incoming", phase: "transaction", on: ["create", "attach", "update", "link", "unlink", "part"], op: "checkIncoming" },
+  { type: "post:Outgoing", on: "update", phase: "before", op: "guardOutgoing" },
+  { type: "post:Outgoing", on: "link", end: "correspondence", phase: "before", op: "guardOutgoing" },
+  { type: "post:Outgoing", on: "unlink", end: "correspondence", phase: "before", op: "guardOutgoing" },
+  { type: "post:Outgoing", on: "link", end: "enclosures", phase: "before", op: "guardOutgoing" },
+  { type: "post:Outgoing", on: "unlink", end: "enclosures", phase: "before", op: "guardOutgoing" },
+  { type: "post:Outgoing", on: "link", end: "sender", phase: "before", op: "guardOutgoing" },
+  { type: "post:Outgoing", on: "unlink", end: "sender", phase: "before", op: "guardOutgoing" },
+  { type: "post:Outgoing", on: "link", end: "submittedBy", phase: "before", op: "guardOutgoing" },
+  { type: "post:Outgoing", on: "unlink", end: "submittedBy", phase: "before", op: "guardOutgoing" },
+  { type: "post:Outgoing", on: "link", end: "about", phase: "before", op: "guardOutgoing" },
+  { type: "post:Outgoing", on: "unlink", end: "about", phase: "before", op: "guardOutgoing" },
+  { type: "post:Outgoing", phase: "transaction", on: ["create", "attach", "update", "link", "unlink"], op: "checkOutgoing" },
   { on: "activate", op: "setUp" },
 ];
 
 export const schedules: ScheduleDef[] = [
   { op: "takeIn", rrule: "FREQ=MINUTELY" },
+  { op: "tend", rrule: "FREQ=HOURLY" },
 ];
 
 export const filters: Record<string, FilterDef> = {
@@ -166,6 +225,10 @@ export const filters: Record<string, FilterDef> = {
   unfiled: { type: "post:Incoming", where: "state = 'unfiled'" },
   /** Filed letters whose receipt nobody has confirmed yet. */
   unconfirmed: { type: "post:Incoming", where: "state = 'unconfirmed'" },
+  /** Sent letters and filed proofs not frozen yet that no work holds open any more. */
+  toFreeze: { type: "dms:Document", where: "_frozen = false and _freezable = true and (outgoingLetters.sentOn.exists() or proofOfSending.receivedOn.exists())" },
+  /** Proofs of sending it is time to ask for. */
+  proofDue: { type: "post:Proof", where: "askOn <= today()" },
   /** Letters still to be sent. */
   toSend: { type: "post:Outgoing", where: "state = 'to_send'" },
   /** Letters recorded as sent, those that came back included. */

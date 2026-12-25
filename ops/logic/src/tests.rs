@@ -14,6 +14,7 @@ use std::rc::Rc;
 
 const MANIFEST: &str = include_str!("../../../i3cm/module.ts");
 mod incoming;
+mod outgoing;
 
 const ROOMS: [&str; 6] = [
     "post-in",
@@ -126,6 +127,15 @@ fn reference(name: &str) -> (&'static str, &'static str, &'static str) {
         "post:Filing.filedBy" => ("filedBy", "filedLetters", "base:Carrier"),
         "post:Filing.confirmedBy" => ("confirmedBy", "confirmedLetters", "base:Carrier"),
         "post:Filing.undoneBy" => ("undoneBy", "undoneFilings", "base:Carrier"),
+        "post:Outgoing.correspondence" => ("correspondence", "outgoing", CORRESPONDENCE),
+        "post:Outgoing.enclosures" => ("enclosures", "outgoingLetters", "dms:Document"),
+        "post:Outgoing.sender" => ("sender", "sentLetters", "base:Carrier"),
+        "post:Outgoing.submittedBy" => ("submittedBy", "submittedLetters", "base:Carrier"),
+        "post:Outgoing.printedBy" => ("printedBy", "printedLetters", "base:Carrier"),
+        "post:Outgoing.sentBy" => ("sentBy", "dispatchedLetters", "base:Carrier"),
+        "post:Outgoing.about" => ("about", "outgoingPost", "dunning:Reminder"),
+        "post:Proof.outgoing" => ("outgoing", "proofs", OUTGOING),
+        "post:Proof.document" => ("document", "proofOfSending", "dms:Document"),
         "tasks:Task.assignees" => ("assignees", "assignedTasks", "base:Carrier"),
         "dms:Document.channel" => ("channel", "arrivals", "dms:Channel"),
         "dms:Document.duplicateOf" => ("duplicateOf", "duplicates", "dms:Document"),
@@ -174,6 +184,11 @@ struct State {
     today: String,
     /// Documents a rule of `dms` keeps in the room of their channel.
     kept: BTreeSet<String>,
+    /// The checksum of the content of a document.
+    contents: BTreeMap<String, String>,
+    frozen: BTreeSet<String>,
+    /// Documents `dms` still works on.
+    busy: BTreeSet<String>,
     /// Documents `dms:alignRooms` was called for.
     aligned: Vec<String>,
 }
@@ -503,6 +518,7 @@ impl Kernel {
                 json!({ "id": id, "deleted": false, "by": by, "kinds": kinds })
             })
             .collect();
+        self.check_out(&touched)?;
         if !lines.is_empty() {
             let mut h = self.handle("post:system", "checkIncoming");
             h.read_only = true;
@@ -510,6 +526,34 @@ impl Kernel {
             dispatch(&h, "checkIncoming", &params)?;
         }
         Ok(())
+    }
+
+    fn check_out(&self, touched: &BTreeMap<String, BTreeSet<String>>) -> Result<(), String> {
+        let lines: Vec<Value> = {
+            let s = self.state.borrow();
+            let is_line = |id: &String| s.objects.get(id).is_some_and(|o| o.t == OUTGOING);
+            let kind = |id| {
+                if s.new.contains(id) {
+                    "create"
+                } else {
+                    "update"
+                }
+            };
+            touched
+                .iter()
+                .filter(|(id, _)| is_line(id))
+                .map(
+                    |(id, by)| json!({ "id": id, "deleted": false, "by": by, "kinds": [kind(id)] }),
+                )
+                .collect()
+        };
+        if lines.is_empty() {
+            return Ok(());
+        }
+        let mut h = self.handle("post:system", "checkOutgoing");
+        h.read_only = true;
+        let params = json!({ "phase": "transaction", "type": OUTGOING, "changed": lines });
+        dispatch(&h, "checkOutgoing", &params).map(|_| ())
     }
 
     /// An operation called with a request of its own.
@@ -655,9 +699,9 @@ impl Handle<'_> {
                     "create"
                 };
                 k.need(&self.account, art, t, std::slice::from_ref(&room))?;
-                for unique in ["key", "name"] {
+                for unique in ["key", "name", "submissionKey"] {
                     let same = |o: &Obj| o.t == *t && o.attrs.get(unique) == values.get(unique);
-                    let applies = unique == "key" || t == "base:Group";
+                    let applies = unique != "name" || t == "base:Group";
                     if applies
                         && values.get(unique).is_some()
                         && k.state.borrow().objects.values().any(same)
@@ -731,11 +775,16 @@ impl Handle<'_> {
             "unlink" => {
                 let (id, end) = (id_of("id"), op["end"].as_str().unwrap());
                 let o = self.live(&id)?;
-                if end == "assignees" {
-                    k.need(&self.account, "write", "tasks:Task", &o.rooms)?;
+                if op["target"].is_null() {
+                    let (t, back) = match end {
+                        "assignees" => ("tasks:Task", "assignedTasks"),
+                        "printedBy" => (OUTGOING, "printedLetters"),
+                        other => panic!("no unlink of all at {other}"),
+                    };
+                    k.need(&self.account, "write", t, &o.rooms)?;
                     for x in k.refs(&id, end) {
                         k.state.borrow_mut().drop_refs(&id, end, &x);
-                        k.state.borrow_mut().drop_refs(&x, "assignedTasks", &id);
+                        k.state.borrow_mut().drop_refs(&x, back, &id);
                     }
                     return Ok(());
                 }
@@ -826,9 +875,24 @@ impl Handle<'_> {
             "delete" => {
                 let id = id_of("id");
                 let o = self.live(&id)?;
+                if [OUTGOING, "dms:Document"].contains(&o.t.as_str()) {
+                    for t in std::iter::once(&o.t).chain(o.more.keys()) {
+                        k.need(&self.account, "delete", t, &o.rooms)?;
+                    }
+                    let mut s = k.state.borrow_mut();
+                    assert!(!s.frozen.contains(&id), "a frozen object is not deleted");
+                    for x in s.objects.values_mut() {
+                        for ends in x.refs.values_mut() {
+                            ends.retain(|e| *e != id);
+                        }
+                    }
+                    s.objects.remove(&id);
+                    s.touched.remove(&id);
+                    return Ok(());
+                }
                 assert_eq!(
                     o.t, "base:GroupMembership",
-                    "the module deletes memberships only"
+                    "the module deletes memberships, letters and lines only"
                 );
                 k.need(&self.account, "grant", &o.t, &o.rooms)?;
                 let mut s = k.state.borrow_mut();
@@ -838,6 +902,24 @@ impl Handle<'_> {
                     }
                 }
                 s.objects.remove(&id);
+            }
+            "content" => {
+                let id = id_of("id");
+                let o = self.live(&id)?;
+                self.may_write(&id, &o)?;
+                let sha = op["ticket"].as_str().unwrap().strip_prefix("tk_").unwrap();
+                assert!(op["mediaType"].is_string());
+                k.state.borrow_mut().contents.insert(id, sha.into());
+            }
+            "freeze" => {
+                let id = id_of("id");
+                let o = self.live(&id)?;
+                k.need(&self.account, "freeze", &o.t, &o.rooms)?;
+                let mut s = k.state.borrow_mut();
+                if s.busy.contains(&id) {
+                    return Err(kernel_error("object.no_freeze", json!({ "id": id })));
+                }
+                s.frozen.insert(id);
             }
             "hold" => {
                 let id = id_of("id");
@@ -892,8 +974,49 @@ impl Handle<'_> {
 }
 
 impl Handle<'_> {
+    /// The named filters `toFreeze` and `proofDue`, as written in the manifest.
+    fn due(&self, t: &str, filter: &Value) -> Result<Value, String> {
+        assert!(MANIFEST.contains(r#"toFreeze: { type: "dms:Document", where: "_frozen = false and _freezable = true and (outgoingLetters.sentOn.exists() or proofOfSending.receivedOn.exists())" }"#));
+        assert!(
+            MANIFEST.contains(r#"proofDue: { type: "post:Proof", where: "askOn <= today()" }"#)
+        );
+        let today = self.time()?["today"].as_str().unwrap().to_string();
+        let freeze = filter["where"] == "@post:toFreeze";
+        assert!(freeze || filter["where"] == "@post:proofDue");
+        let s = self.kernel.state.borrow();
+        let set = |id: &String, end: &str, key: &str| {
+            s.refs(id, end)
+                .iter()
+                .any(|x| s.objects[x].attrs.get(key).is_some_and(|v| !v.is_null()))
+        };
+        let hit = |id: &String, o: &Obj| match freeze {
+            true => {
+                !s.frozen.contains(id)
+                    && !s.busy.contains(id)
+                    && (set(id, "outgoingLetters", "sentOn")
+                        || set(id, "proofOfSending", "receivedOn"))
+            }
+            false => o
+                .attrs
+                .get("askOn")
+                .and_then(Value::as_str)
+                .is_some_and(|d| d <= today.as_str()),
+        };
+        let items: Vec<Value> = s
+            .objects
+            .iter()
+            .filter(|(id, o)| o.t == t && hit(id, o) && self.kernel.reads(&self.account, id))
+            .take(filter["limit"].as_u64().unwrap() as usize)
+            .map(|(id, _)| json!({ "id": id }))
+            .collect();
+        Ok(json!({ "items": items, "next": null }))
+    }
+
     /// The named filter `toTakeIn`, as written in the manifest.
     fn waiting(&self, t: &str, filter: &Value) -> Result<Value, String> {
+        if filter["where"] != "@post:toTakeIn" {
+            return self.due(t, filter);
+        }
         assert_eq!(
             (t, &filter["where"]),
             ("dms:Document", &json!("@post:toTakeIn"))
@@ -966,7 +1089,11 @@ impl Host for Handle<'_> {
             .iter()
             .filter(|r| self.kernel.reads(&self.account, r))
             .collect();
-        Ok(json!({ "id": id, "rooms": rooms, "parts": parts, "references": refs }))
+        let mut view = json!({ "id": id, "rooms": rooms, "parts": parts, "references": refs });
+        if let Some(sha) = self.kernel.state.borrow().contents.get(id) {
+            view["content"] = json!({ "sha256": sha, "mediaType": "application/pdf", "filename": "letter.pdf", "size": 1 });
+        }
+        Ok(view)
     }
 
     fn query(&self, t: &str, filter: &Value) -> Result<Value, String> {
@@ -1064,7 +1191,10 @@ impl Host for Handle<'_> {
             Some((art, t)) => {
                 lineage(&o.t).contains(&t) && self.kernel.holds(&self.account, art, &[t], &o.rooms)
             }
-            None => self.kernel.holds(&self.account, art, &[&o.t], &o.rooms),
+            None => {
+                self.kernel.holds(&self.account, art, &[&o.t], &o.rooms)
+                    && !(art == "freeze" && self.kernel.state.borrow().busy.contains(id))
+            }
         })
     }
 
@@ -1079,6 +1209,14 @@ impl Host for Handle<'_> {
             None => json!({ "placed": 50, "more": true, "next": { "id": id, "at": 50 } }),
             Some(_) => json!({ "placed": 1 }),
         })
+    }
+
+    fn content_ticket(&self, id: &str) -> Result<String, String> {
+        let view = self.get(id)?;
+        Ok(format!(
+            "tk_{}",
+            view["content"]["sha256"].as_str().unwrap()
+        ))
     }
 
     fn time(&self) -> Result<Value, String> {

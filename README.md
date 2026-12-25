@@ -16,7 +16,7 @@ has no channels: the module does not install with it).
 **State:** work in progress, nothing is released. The module holds the types, profiles, rooms,
 filters and views, the code for correspondences (opening one with its room, its group and its
 readers, changing the readers, the settings, the counters behind the numbers) and the code for the
-book of incoming letters. Nothing sends letters yet. The code has unit tests. On kernel
+two books. The code has unit tests. On kernel
 0.13.0-alpha.1 with `tasks` 0.8.0-alpha.1 and `dms` 0.7.0-alpha.3 these were tried: opening
 correspondences, changing readers, taking in scans, numbering, correcting and voiding lines.
 
@@ -32,6 +32,15 @@ correspondences, changing readers, taking in scans, numbering, correcting and vo
 | `undoFiling` | `incoming`, `reason` | members of the correspondence; profile `postOffice` within `undoDays` | `{state}` |
 | `correctLine` | `incoming`, `receivedOn?`, `subject?`, `confirmReceipt?` | profile `postOffice` | `{id}` |
 | `voidLetter` | `incoming`, `reason` | profile `postOffice` | `{state}` |
+| `submit` | `letters`, a list of at most 20, or one letter by itself (see below) | profile `member`; for a module's account `submitter` | `{letters: [{id, created, state, correspondence}]}` |
+| `withdraw` | `outgoing`, `reason?` | whoever handed it in or sends it | `{state}` |
+| `markPrinted` | `outgoing`, `again?` | profile `postOffice`; a confidential letter: its sender | `{id}` |
+| `recordSent` | `outgoing`, `method?`, `sentOn?`, `trackingNumber?` | profile `postOffice` | `{number, correspondence}` |
+| `rejectLetter` | `outgoing`, `reason` | profile `postOffice` | `{state}` |
+| `sortOut` | `outgoing` | profile `postOffice` | `{state}` |
+| `correctLetter` | `outgoing`, `addressText?`, `method?`, `sentOn?` | profile `postOffice` | `{id}` |
+| `fileProof` | `outgoing`, `document` or `waivedReason`, `receivedOn?`, `trackingNumber?` | profile `postOffice` | `{id}` |
+| `voidSent` | `outgoing`, `reason` | profile `postOffice` | `{state}` |
 
 An existing correspondence is found, not changed: `members` counts only for a new one. Without
 `members` the default members of the settings read it. They are empty after activation; the manager
@@ -54,6 +63,43 @@ it there. Undoing a filing brings it back; both steps stay in the book.
 **Not usable yet.** Module `dms` keeps a document in the room of its channel as long as it belongs to
 the channel, so filing a letter from a channel is refused with `post.letter_stays` until `dms` can
 release it.
+
+## Outgoing letters
+
+A letter for `submit`:
+
+| Field | Needed | Meaning |
+|---|---|---|
+| `documents` | yes | IDs of 1 to 20 finished documents the caller reads; the module sends copies, the originals stay as they are |
+| `recipient` | yes | a person or company the caller reads; the letter goes to the correspondence with it |
+| `addressText` | yes | the address on the envelope, with line breaks |
+| `subject` | yes | shown in the book |
+| `concerns` | for modules | IDs of the objects the letter belongs to; only a module's account names them |
+| `submissionKey` | for modules | a key of the caller's own: a second call with it answers the line there is (`created: false`), or `post.key_used` if recipient, address or documents differ |
+| `topic`, `members` | no | for a correspondence of its own and its readers, as in `openCorrespondence` |
+| `method` | no | `letter` (default), `registered_drop`, `registered_handover`, `registered_receipt`, `courier`, `messenger` |
+| `sender` | no | the account the letter is from; a person is the sender of their own letters |
+| `confidential` | no | see below |
+
+The copies lie in the room `post-dispatch`, and the line carries the task to send the letter.
+`recordSent` gives the line its number, moves the copies to the room of the correspondence and
+freezes them; if `dms` still works on one, the hourly schedule `tend` freezes it later. A letter
+already printed is not withdrawn at once: its line becomes `stop` until the post office took the
+letter out (`sortOut`) or records that it had gone (`recordSent`). For registered letters and own
+messengers the module asks for the proof `proofDays` after sending.
+
+**For modules.** Require `post`, give the module's account the profile `post:submitter` and call
+`post:submit` from an operation. The module `post` calls nobody back. The line points at your object
+with `about`; seen from your object that end is `outgoingPost`, so a filter of yours may say
+`outgoingPost.sentOn < today()`. The named filters `@post:sent`, `@post:rejected` and
+`@post:returned` list lines. Until the end of the day of recording the post office may correct
+`sentOn`; afterwards it stands. Do not freeze your object before the letter is sent.
+
+**Confidential letters** never lie where the post office reads them: the copies go to the
+correspondence at once, the book shows only the recipient and the word `confidential`, and the sender
+prints the letter and hands it in closed (`markPrinted`). The default members never read a
+correspondence opened for it. If the sender does not read the correspondence there is, the letter
+needs a `topic` of its own (`post.sender_not_member`).
 
 **Who else reads the letters.** A right at the root room acts in every room below it. Whoever holds
 `dms:reader` or `dms:clerk` at the root reads the letters of every correspondence. Give wide reading

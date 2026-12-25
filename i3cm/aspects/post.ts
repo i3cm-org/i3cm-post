@@ -11,7 +11,7 @@ const incomingNode = {
 const outgoingNode = {
   attributes: { number: "number", sentOn: "sentOn", partyText: "partyText", addressText: "addressText", subject: "subject", method: "method", state: "state", rejectedReason: "rejectedReason" },
   tabs: {
-    documents: { path: "documents" },
+    documents: { path: "enclosures" },
     proofs: { path: "proofs", columns: { expected: "expected", trackingNumber: "trackingNumber", receivedOn: "receivedOn" } },
   },
 };
