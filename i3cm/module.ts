@@ -121,6 +121,7 @@ export const placements = [
  * - `onCorrespondence`: the room, the group and its assignment for a new correspondence; the
  *   memberships follow `members`.
  * - `checkCorrespondence`: the rules on the end state of each order.
+ * - `guardLine`: number, sender, state and scan of a line are written by the module only.
  * - `checkIncoming`: the same for the lines of the book of incoming letters.
  * - `setUp`: the settings with their defaults.
  */
@@ -133,6 +134,7 @@ export const operations: OperationDef[] = [
   { name: "undoFiling", impersonates: ["system"] },
   { name: "voidLetter", impersonates: ["system"] },
   { name: "takeIn" },
+  { name: "guardLine", impersonates: ["system"], hookOnly: true },
   { name: "checkIncoming", hookOnly: true },
   { name: "onCorrespondence", impersonates: ["access"], hookOnly: true },
   { name: "checkCorrespondence", hookOnly: true },
@@ -143,6 +145,9 @@ export const hooks: HookDef[] = [
   { type: "post:Correspondence", on: "link", end: "members", phase: "after", op: "onCorrespondence" },
   { type: "post:Correspondence", on: "unlink", end: "members", phase: "after", op: "onCorrespondence" },
   { type: "post:Correspondence", phase: "transaction", on: ["create", "attach", "update", "link", "unlink"], op: "checkCorrespondence" },
+  { type: "post:Incoming", on: "update", phase: "before", op: "guardLine" },
+  { type: "post:Incoming", on: "link", end: "document", phase: "before", op: "guardLine" },
+  { type: "post:Incoming", on: "unlink", end: "document", phase: "before", op: "guardLine" },
   { type: "post:Incoming", phase: "transaction", on: ["create", "attach", "update", "link", "unlink"], op: "checkIncoming" },
   { on: "activate", op: "setUp" },
 ];

@@ -696,6 +696,7 @@ impl Handle<'_> {
                         json!({ "end": "room" }),
                     ));
                 }
+                self.hooks("before", "link", &from, &a.t, Some((end, &to)), op)?;
                 self.may_write(&from, &a)?;
                 if !k.reads(&self.account, &to) {
                     return Err(kernel_error(
@@ -731,6 +732,7 @@ impl Handle<'_> {
                 if !k.refs(&id, end).contains(&target) {
                     return Err(kernel_error("reference.not_found", json!({ "end": end })));
                 }
+                self.hooks("before", "unlink", &id, &o.t, Some((end, &target)), op)?;
                 let (_, back, _) = reference(&format!("{}.{end}", o.t));
                 k.state.borrow_mut().drop_refs(&id, end, &target);
                 k.state.borrow_mut().drop_refs(&target, back, &id);
@@ -783,6 +785,7 @@ impl Handle<'_> {
             "update" => {
                 let id = id_of("id");
                 let o = self.live(&id)?;
+                self.hooks("before", "update", &id, &o.t, None, op)?;
                 for (t, values) in op["types"].as_object().unwrap() {
                     if *t == o.t {
                         self.may_write(&id, &o)?;
@@ -843,12 +846,27 @@ impl Handle<'_> {
 
     /// The `after` hooks of the manifest for one operation, in the identity of the order.
     fn hook(&self, on: &str, id: &str, t: &str, link: Option<(&str, &str)>) -> Result<(), String> {
+        self.hooks("after", on, id, t, link, &Value::Null)
+    }
+
+    /// The hooks of one phase; those of `before` only read.
+    fn hooks(
+        &self,
+        phase: &str,
+        on: &str,
+        id: &str,
+        t: &str,
+        link: Option<(&str, &str)>,
+        op: &Value,
+    ) -> Result<(), String> {
         for h in entries("hooks") {
             let end = link.map(|(e, _)| json!(e)).unwrap_or(Value::Null);
-            if h["phase"] == "after" && h["type"] == t && h["on"] == on && h["end"] == end {
-                let params = json!({ "phase": "after", "on": on, "type": t, "id": id, "end": end, "other": link.map(|l| l.1) });
-                self.kernel
-                    .run_hook(h["op"].as_str().unwrap(), &self.account, params)?;
+            if h["phase"] == phase && h["type"] == t && h["on"] == on && h["end"] == end {
+                let params = json!({ "phase": phase, "on": on, "type": t, "id": id, "end": end, "other": link.map(|l| l.1), "op": op });
+                let name = h["op"].as_str().unwrap();
+                let mut handle = self.kernel.handle(&self.account, name);
+                handle.read_only = phase == "before";
+                dispatch(&handle, name, &params)?;
             }
         }
         Ok(())

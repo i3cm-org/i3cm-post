@@ -33,8 +33,8 @@ pub use correspondence::{
 };
 pub use counter::{Book, next_number};
 pub use incoming::{
-    FILING, INCOMING, MAX_LINES, check_incoming, confirm_receipt, file_letter, note_letter,
-    take_in, undo_filing, void_letter,
+    FILING, INCOMING, MAX_LINES, check_incoming, confirm_receipt, file_letter, guard_line,
+    note_letter, take_in, undo_filing, void_letter,
 };
 pub use settings::set_up;
 
@@ -92,6 +92,7 @@ fn status_of(id: &str) -> u16 {
         | "post.key_reserved"
         | "post.only_by_operation"
         | "post.filing_mismatch"
+        | "post.line_reserved"
         | "post.too_many_groups" => 422,
         _ => 400,
     }
@@ -133,6 +134,7 @@ pub fn dispatch(host: &dyn Host, op: &str, params: &Value) -> Result<Value, Stri
         "confirmReceipt" => confirm_receipt(host, params),
         "undoFiling" => undo_filing(host, params),
         "voidLetter" => void_letter(host, params),
+        "guardLine" => guard_line(host, params),
         "checkIncoming" => check_incoming(host, params),
         "setUp" => set_up(host),
         other => Err(error(

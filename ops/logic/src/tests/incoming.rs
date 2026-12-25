@@ -304,11 +304,36 @@ fn a_line_entered_by_mistake_stays_in_the_book() {
 fn the_book_keeps_its_rules_past_the_operations() {
     let k = office();
     let id = line(&k, "a");
+    for field in ["state", "number", "partyText"] {
+        refused(&k, "post.line_reserved", |k| {
+            let values = json!({ INCOMING: { field: "filed" } });
+            k.plain(
+                "admin",
+                json!([{ "op": "update", "id": id, "types": values }]),
+            )
+        });
+    }
+    refused(&k, "post.line_reserved", |k| {
+        let op = json!({ "op": "unlink", "id": id, "end": "document", "target": "a" });
+        k.plain("admin", json!([op]))
+    });
+    // the day on the envelope may be set right
+    let day = json!({ INCOMING: { "receivedOn": "2026-12-22" } });
+    k.plain("admin", json!([{ "op": "update", "id": id, "types": day }]))
+        .unwrap();
+    // a filing past the operations does not fit the state
+    let c = opened(&k, &["ben"]);
     refused(&k, "post.filing_mismatch", |k| {
-        let values = json!({ INCOMING: { "state": "filed" } });
+        let filing = json!({ FILING: { "filedAt": "2026-12-24T08:00:00Z" } });
+        let note = json!({ INCOMING: { "note": "x" } });
         k.plain(
             "admin",
-            json!([{ "op": "update", "id": id, "types": values }]),
+            json!([
+                { "op": "create", "ref": "f", "room": "post-in", "types": filing },
+                { "op": "link", "reference": "post:Filing.incoming", "from": "f", "to": id },
+                { "op": "link", "reference": "post:Filing.correspondence", "from": "f", "to": c },
+                { "op": "update", "id": id, "types": note },
+            ]),
         )
     });
     refused(&k, "post.only_by_operation", |k| {

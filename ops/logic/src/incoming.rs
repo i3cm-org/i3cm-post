@@ -503,6 +503,30 @@ pub fn void_letter(host: &dyn Host, params: &Value) -> Result<Value, String> {
     Ok(json!({ "state": "voided" }))
 }
 
+/// Hook `guardLine` (phase `before`): number, sender, state and scan of a line are written by the
+/// module's operations only, so that the book says what happened to the letter. The rest of a line
+/// is left to the rights of the caller.
+pub fn guard_line(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    let fixed = match &params["end"] {
+        Value::Null => ["number", "partyText", "state"]
+            .into_iter()
+            .find(|k| params["op"]["types"][INCOMING].get(k).is_some()),
+        _ => Some("document"),
+    };
+    let Some(field) = fixed else {
+        return Ok(json!({}));
+    };
+    if host.me() == host.carrier(SYSTEM)?.me() {
+        return Ok(json!({}));
+    }
+    Err(error(
+        "post.line_reserved",
+        "only the module changes this part of a line",
+        json!({ "id": params["id"], "field": field }),
+        "file, take back or void the letter with the operations of the module",
+    ))
+}
+
 /// Hook `checkIncoming` (phase `transaction`), as `system`: only the module makes a line, and at
 /// most one filing is not undone, exactly when the state says the letter is filed.
 pub fn check_incoming(sys: &dyn Host, params: &Value) -> Result<Value, String> {
