@@ -138,6 +138,7 @@ fn reference(name: &str) -> (&'static str, &'static str, &'static str) {
         "post:Proof.outgoing" => ("outgoing", "proofs", OUTGOING),
         "post:Proof.document" => ("document", "proofOfSending", "dms:Document"),
         "tasks:Task.assignees" => ("assignees", "assignedTasks", "base:Carrier"),
+        "tasks:Task.concerns" => ("concerns", "relatedTasks", "dunning:Reminder"),
         "dms:Document.channel" => ("channel", "arrivals", "dms:Channel"),
         "dms:Document.duplicateOf" => ("duplicateOf", "duplicates", "dms:Document"),
         "dms:Channel.channelReleased" => ("channelReleased", "releasedFrom", "dms:Document"),
@@ -868,6 +869,9 @@ impl Handle<'_> {
                 if op["target"].is_null() {
                     let (t, back) = match end {
                         "assignees" => ("tasks:Task", "assignedTasks"),
+                        "concerns" => ("tasks:Task", "relatedTasks"),
+                        "editor" => ("tasks:Task", "taskEdits"),
+                        "escalateTo" => ("tasks:Task", "escalationTasks"),
                         "printedBy" => (OUTGOING, "printedLetters"),
                         other => panic!("no unlink of all at {other}"),
                     };
@@ -932,7 +936,8 @@ impl Handle<'_> {
                 if attach == o.more.contains_key(t) {
                     return Err(kernel_error("type.state", json!({ "id": id, "type": t })));
                 }
-                if !attach && !k.refs(&id, "assignees").is_empty() {
+                let ends = ["assignees", "concerns", "editor", "escalateTo"];
+                if !attach && ends.iter().any(|end| !k.refs(&id, end).is_empty()) {
                     return Err(kernel_error("reference.type_lost", json!({ "id": id })));
                 }
                 let mut s = k.state.borrow_mut();

@@ -159,7 +159,7 @@ fn task(id: &str, view: &Value, todo: Todo) -> Vec<Value> {
             if !has {
                 return vec![];
             }
-            let mut ops = released(id, view);
+            let mut ops = released(id);
             ops.push(json!({ "op": "detach", "id": id, "type": TASK }));
             return ops;
         }
@@ -168,16 +168,16 @@ fn task(id: &str, view: &Value, todo: Todo) -> Vec<Value> {
     if !has {
         return vec![json!({ "op": "attach", "id": id, "type": TASK, "values": values })];
     }
-    let mut ops = released(id, view);
+    let mut ops = released(id);
     ops.push(json!({ "op": "update", "id": id, "types": { TASK: values } }));
     ops
 }
 
-/// Unlinks whoever is named at the task of a line.
-pub(crate) fn released(id: &str, view: &Value) -> Vec<Value> {
+/// Empties the ends of the task a line carries. Every end, also one that looks empty: the view names
+/// nothing the module cannot read, and unlinking an empty end changes nothing.
+pub(crate) fn released(id: &str) -> Vec<Value> {
     TASK_ENDS
         .iter()
-        .filter(|end| one_ref(view, end).is_some())
         .map(|end| json!({ "op": "unlink", "id": id, "end": end }))
         .collect()
 }

@@ -171,7 +171,7 @@ const SEND: Todo = Todo {
 /// The operations that bring the task of a line in step; a line carries at most one.
 fn task(id: &str, view: &Value, todo: Option<Todo>) -> Vec<Value> {
     let has = attrs(view, TASK).is_some();
-    let mut ops = if has { released(id, view) } else { vec![] };
+    let mut ops = if has { released(id) } else { vec![] };
     let Some(todo) = todo else {
         if has {
             ops.push(json!({ "op": "detach", "id": id, "type": TASK }));

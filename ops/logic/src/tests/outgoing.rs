@@ -240,6 +240,19 @@ fn a_list_goes_in_whole_or_not_at_all() {
 }
 
 #[test]
+fn a_task_that_concerns_something_the_module_cannot_read_is_taken_off() {
+    let k = office();
+    let id = line(&k, "ben", one());
+    k.state
+        .borrow_mut()
+        .link("tasks:Task.concerns", &id, "reminder");
+    assert!(!k.reads("post:system", "reminder"));
+    on(&k, "office", "recordSent", &id, json!({})).unwrap();
+    assert!(k.refs(&id, "concerns").is_empty());
+    assert!(!k.obj(&id).more.contains_key(TASK));
+}
+
+#[test]
 fn recording_gives_the_number_and_moves_and_freezes_the_letter() {
     let k = office();
     let id = line(&k, "ben", one());
