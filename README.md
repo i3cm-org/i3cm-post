@@ -101,6 +101,8 @@ it has seen in the suggestion, so a suggestion changed in the meantime sends no 
 Filing or voiding a line takes the suggestion off. A suggestion whose correspondence was deleted is
 found by the filter again: link another correspondence to it, or detach it first. The agent does not read a letter that has been
 filed, but it reads the whole book of incoming letters, with senders, subjects and filings.
+Like everyone who may attach something to a line, it may also lock one in the kernel; until such a
+lock ends, the post office gets `lock.held`. Give the profile only to agents you trust with that.
 
 ## Outgoing letters
 
