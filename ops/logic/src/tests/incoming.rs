@@ -23,6 +23,7 @@ fn office() -> Kernel {
             "scan-room",
             json!({ "name": "scans" }),
         );
+        s.link("base:Room.parent", "scan-room", "post-scans");
         s.link("dms:Channel.channelRoom", "scans", "scan-room");
         let from = json!({ "from": "2026-12-01" });
         let more = &mut s.objects.get_mut("scans").unwrap().more;
