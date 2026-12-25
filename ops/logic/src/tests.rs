@@ -954,9 +954,8 @@ impl Handle<'_> {
                 let o = self.live(&id)?;
                 let attach = op["op"] == "attach";
                 let art = if attach { "create" } else { "delete" };
-                if attach {
-                    self.hooks("before", "create", &id, t, None, op)?;
-                }
+                let on = if attach { "create" } else { "delete" };
+                self.hooks("before", on, &id, t, None, op)?;
                 k.need(&self.account, art, t, &o.rooms)?;
                 if attach == o.more.contains_key(t) {
                     return Err(kernel_error("type.state", json!({ "id": id, "type": t })));
@@ -1016,6 +1015,9 @@ impl Handle<'_> {
                 let o = self.live(&id)?;
                 let types: Vec<&String> = std::iter::once(&o.t).chain(o.more.keys()).collect();
                 let one = k.state.borrow().one_type_deletes;
+                for t in &types {
+                    self.hooks("before", "delete", &id, t, None, op)?;
+                }
                 if one
                     && !types
                         .iter()
@@ -1023,9 +1025,7 @@ impl Handle<'_> {
                 {
                     return Err(kernel_error("rights.denied", json!({ "id": id })));
                 }
-                for t in &types {
-                    self.hooks("before", "delete", &id, t, None, op)?;
-                }
+                // letters to be sent go on below, with the links they end
                 if one && o.t != OUTGOING {
                     k.state.borrow_mut().objects.remove(&id);
                     return Ok(());

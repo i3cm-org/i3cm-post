@@ -884,3 +884,26 @@ fn nobody_else_writes_what_came_back() {
         assert_eq!(error_id(k.plain("admin", op)), "post.line_reserved");
     }
 }
+
+#[test]
+fn the_right_on_a_task_does_not_delete_the_letter() {
+    let mut k = office();
+    let tasks = Right {
+        arts: vec!["read".into(), "delete".into()],
+        types: vec![TASK.into()],
+        room: Some("post-out".into()),
+    };
+    k.profiles.insert("test:tasks".into(), vec![tasks]);
+    k.assign("club", "test:tasks");
+    let id = line(&k, "ben", one());
+    assert!(k.obj(&id).more.contains_key(TASK));
+    k.state.borrow_mut().one_type_deletes = true;
+    let gone = json!([{ "op": "delete", "id": id }]);
+    refused(&k, "post.delete_reserved", |k| {
+        k.plain("club", gone.clone())
+    });
+    // the module itself takes back what was not sent
+    k.call("ben", "withdraw", json!({ "outgoing": id }))
+        .unwrap();
+    assert!(!k.state.borrow().objects.contains_key(&id));
+}

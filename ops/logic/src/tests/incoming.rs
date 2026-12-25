@@ -608,6 +608,11 @@ fn the_right_on_a_part_does_not_delete_the_whole() {
     more.insert("dms:RejectedCases".into(), Map::new());
     drop(s);
     refused(&k, "post.delete_reserved", |_| gone("boss", &channel));
+    // without any right to delete, the answer is the same
+    let c = opened(&k, &["ben"]);
+    for who in ["office", "boss", "ben"] {
+        refused(&k, "post.delete_reserved", |_| gone(who, &c));
+    }
 
     // the tenant administrator may
     gone("admin", &id).unwrap();

@@ -108,6 +108,7 @@ fn status_of(id: &str) -> u16 {
         | "post.only_by_operation"
         | "post.filing_mismatch"
         | "post.empty_suggestion"
+        | "post.delete_reserved"
         | "post.line_reserved"
         | "post.no_content"
         | "post.topic_taken"
@@ -187,6 +188,10 @@ pub fn dispatch(host: &dyn Host, op: &str, params: &Value) -> Result<Value, Stri
 /// channel is deleted only by whoever may delete that type. A kernel that asks for `delete` on one
 /// type of the object only would otherwise let the right to take back a suggestion delete the whole line.
 fn guard_delete(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    // detaching a type runs its hooks too; the kernel asks for the right on that type itself
+    if params["op"]["op"] == "detach" {
+        return Ok(json!({}));
+    }
     let id = params["id"].as_str().ok_or("the hook got no object")?;
     let t = params["type"].as_str().ok_or("the hook got no type")?;
     if host.may(id, &format!("delete@{t}"))? {
@@ -194,9 +199,9 @@ fn guard_delete(host: &dyn Host, params: &Value) -> Result<Value, String> {
     }
     Err(error(
         "post.delete_reserved",
-        "the right to delete a part of this object does not delete the whole",
+        "only whoever may delete this type itself deletes the object",
         json!({ "id": id, "type": t }),
-        "detach only the part, such as a suggestion; a letter entered by mistake is voided (voidLetter, voidSent)",
+        "to take back a suggestion, detach it from the line; a letter entered by mistake is voided (voidLetter, voidSent)",
     ))
 }
 
