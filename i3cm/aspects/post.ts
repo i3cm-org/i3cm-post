@@ -4,12 +4,12 @@ const incomingNode = {
   attributes: { number: "number", receivedOn: "receivedOn", partyText: "partyText", subject: "subject", state: "state", note: "note" },
   tabs: {
     document: { path: "document" },
-    filings: { path: "filings", columns: { filedAt: "filedAt", confirmedAt: "confirmedAt", undoneAt: "undoneAt", undoneReason: "undoneReason" } },
+    filings: { path: "filings", columns: { filedAt: "filedAt", confirmedAt: "confirmedAt", undoneAt: "undoneAt", undoneReason: "undoneReason", confirmedNote: "confirmedNote" } },
   },
 };
 
 const outgoingNode = {
-  attributes: { number: "number", sentOn: "sentOn", partyText: "partyText", addressText: "addressText", subject: "subject", method: "method", state: "state", rejectedReason: "rejectedReason" },
+  attributes: { number: "number", sentOn: "sentOn", partyText: "partyText", addressText: "addressText", subject: "subject", method: "method", state: "state", rejectedReason: "rejectedReason", returnedOn: "returnedOn" },
   tabs: {
     documents: { path: "enclosures" },
     proofs: { path: "proofs", columns: { expected: "expected", trackingNumber: "trackingNumber", receivedOn: "receivedOn" } },

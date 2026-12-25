@@ -8,6 +8,7 @@
 
 use super::*;
 use crate::correspondence::{self, belongs};
+use crate::outgoing::OUTGOING;
 
 pub const INCOMING: &str = "post:Incoming";
 pub const FILING: &str = "post:Filing";
@@ -146,6 +147,8 @@ fn channel_room(sys: &dyn Host, document: &Value) -> Result<Option<String>, Stri
 enum Todo {
     File,
     Confirm,
+    /// One of our own letters came back: its sender sees to it, or without one any correspondent.
+    Returned(Option<String>),
     Nothing,
 }
 
@@ -154,9 +157,10 @@ enum Todo {
 fn task(id: &str, view: &Value, todo: Todo) -> Vec<Value> {
     let number = attr_str(view, INCOMING, "number").unwrap_or_default();
     let has = attrs(view, TASK).is_some();
-    let (what, role) = match todo {
-        Todo::File => ("File letter", ROLE_OFFICE),
-        Todo::Confirm => ("Confirm receipt of letter", ROLE_CORRESPONDENT),
+    let (what, who) = match todo {
+        Todo::File => ("File letter", None),
+        Todo::Confirm => ("Confirm receipt of letter", None),
+        Todo::Returned(ref who) => ("Letter came back", who.as_deref()),
         Todo::Nothing => {
             if !has {
                 return vec![];
@@ -164,12 +168,28 @@ fn task(id: &str, view: &Value, todo: Todo) -> Vec<Value> {
             return taken_off(id);
         }
     };
-    let values = json!({ "subject": format!("{what} {number}"), "status": "open", "role": role });
-    if !has {
-        return vec![json!({ "op": "attach", "id": id, "type": TASK, "values": values })];
+    let role = match (&todo, who) {
+        (_, Some(_)) => None,
+        (Todo::File, None) => Some(ROLE_OFFICE),
+        _ => Some(ROLE_CORRESPONDENT),
+    };
+    let mut values = json!({ "subject": format!("{what} {number}"), "status": "open" });
+    let mut ops = vec![];
+    if has {
+        values["role"] = json!(role);
+        ops = released(id);
+        ops.push(json!({ "op": "update", "id": id, "types": { TASK: values } }));
+    } else {
+        if let Some(role) = role {
+            values["role"] = json!(role);
+        }
+        ops.push(json!({ "op": "attach", "id": id, "type": TASK, "values": values }));
     }
-    let mut ops = released(id);
-    ops.push(json!({ "op": "update", "id": id, "types": { TASK: values } }));
+    if let Some(who) = who {
+        ops.push(
+            json!({ "op": "link", "reference": "tasks:Task.assignees", "from": id, "to": who }),
+        );
+    }
     ops
 }
 
@@ -297,10 +317,15 @@ fn new_line(sys: &dyn Host, mut values: Value, document: Option<&str>) -> Result
     created(&sys.order(&Value::Array(ops))?, &new)
 }
 
-/// Operation `noteLetter`: a line for a letter that is not scanned. Nothing is left to do with it.
+/// Operation `noteLetter`: a line for a letter that is not scanned. Nothing is left to do with it,
+/// unless it is one of our own that came back.
 pub fn note_letter(host: &dyn Host, params: &Value) -> Result<Value, String> {
     need_office(host)?;
-    let from = needed(params, "from")?;
+    let back = returned_param(host, params)?;
+    let from = match back {
+        Some(_) => None,
+        None => Some(needed(params, "from")?),
+    };
     let (subject, note) = (text_param(params, "subject")?, text_param(params, "note")?);
     let sys = host.carrier(SYSTEM)?;
     let sys = sys.as_ref();
@@ -308,8 +333,12 @@ pub fn note_letter(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let received = day_param(params, "receivedOn", &today)?.unwrap_or(today);
     let number = next_number(sys, Book::Incoming, year(&received)?)?;
     let values = json!({ "number": number, "receivedOn": received, "partyText": from,
-        "subject": subject, "note": note, "state": "noted" });
+        "subject": subject, "note": note, "state": if back.is_some() { "unfiled" } else { "noted" } });
     let id = new_line(sys, values, None)?;
+    if let Some(back) = back {
+        let line = sys.get(&id)?;
+        file_returned(host, sys, &id, &line, &back)?;
+    }
     Ok(json!({ "id": id, "number": number }))
 }
 
@@ -322,6 +351,7 @@ pub fn file_letter(host: &dyn Host, params: &Value) -> Result<Value, String> {
     need_office(host)?;
     let id = id_param(params, "incoming")?;
     need_line(host, id)?;
+    let back = returned_param(host, params)?;
     let sys = host.carrier(SYSTEM)?;
     let sys = sys.as_ref();
     // before anything is opened for a letter someone else has filed meanwhile
@@ -333,7 +363,9 @@ pub fn file_letter(host: &dyn Host, params: &Value) -> Result<Value, String> {
             "undo the filing first, then file the letter again",
         ));
     }
-    let clock = Clock::read(sys)?;
+    if let Some(back) = back {
+        return file_returned(host, sys, id, &line, &back);
+    }
     let (correspondence, opened) = match &params["correspondence"] {
         Value::Null => {
             let o = correspondence::open_for(host, sys, params)?;
@@ -341,20 +373,81 @@ pub fn file_letter(host: &dyn Host, params: &Value) -> Result<Value, String> {
         }
         _ => (id_param(params, "correspondence")?.to_string(), false),
     };
-    let target = sys.get(&correspondence)?;
-    if attrs(&target, CORRESPONDENCE).is_none() {
-        return Err(wrong_type(
-            "correspondence",
-            &correspondence,
-            CORRESPONDENCE,
+    file_to(host, sys, id, &line, &correspondence, None)
+        .map(|confirm| json!({ "correspondence": correspondence, "opened": opened, "unconfirmed": confirm }))
+}
+
+/// The sent letter `returnOf` names, which the caller must be able to read. It says already where
+/// the line belongs.
+fn returned_param(host: &dyn Host, params: &Value) -> Result<Option<String>, String> {
+    if params["returnOf"].is_null() {
+        return Ok(None);
+    }
+    let id = id_param(params, "returnOf")?;
+    let others = [
+        "from",
+        "correspondence",
+        "withPerson",
+        "withCompany",
+        "topic",
+        "members",
+    ];
+    if let Some(other) = others.into_iter().find(|k| !params[k].is_null()) {
+        return Err(bad_params(
+            other,
+            "leave it out: a letter that came back goes where it was sent from",
         ));
     }
-    refuse_closed(&correspondence, &target, &clock.today)?;
+    if attrs(&host.get(id)?, OUTGOING).is_none() {
+        return Err(wrong_type("returnOf", id, OUTGOING));
+    }
+    Ok(Some(id.into()))
+}
+
+/// Files the line of a letter of our own that came back undelivered.
+fn file_returned(
+    host: &dyn Host,
+    sys: &dyn Host,
+    id: &str,
+    line: &Value,
+    back: &str,
+) -> Result<Value, String> {
+    let sent = held(sys, back)?;
+    if attr_str(&sent, OUTGOING, "state") != Some("sent") {
+        return Err(error(
+            "post.wrong_state",
+            "the letter is not in a state that allows this",
+            json!({ "id": back, "state": attr_str(&sent, OUTGOING, "state") }),
+            "only a letter recorded as sent comes back, and only once",
+        ));
+    }
+    let correspondence =
+        one_ref(&sent, "correspondence").ok_or("the line names no correspondence")?;
+    file_to(host, sys, id, line, &correspondence, Some((back, &sent)))?;
+    Ok(json!({ "correspondence": correspondence, "opened": false, "unconfirmed": true }))
+}
+
+/// Files a held line to a correspondence, with the sent letter if it is one that came back. Answers
+/// whether a correspondent has to confirm it.
+fn file_to(
+    host: &dyn Host,
+    sys: &dyn Host,
+    id: &str,
+    line: &Value,
+    correspondence: &str,
+    back: Option<(&str, &Value)>,
+) -> Result<bool, String> {
+    let clock = Clock::read(sys)?;
+    let target = sys.get(correspondence)?;
+    if attrs(&target, CORRESPONDENCE).is_none() {
+        return Err(wrong_type("correspondence", correspondence, CORRESPONDENCE));
+    }
+    refuse_closed(correspondence, &target, &clock.today)?;
 
     let asked = |view: &Value, t: &str| {
         attrs(view, t).and_then(|a| a.get("confirmReceipt")?.as_bool()) == Some(true)
     };
-    let confirm = asked(&line, INCOMING) || asked(&target, CORRESPONDENCE);
+    let confirm = back.is_some() || asked(line, INCOMING) || asked(&target, CORRESPONDENCE);
     let room = one_ref(&target, "room").ok_or("the correspondence has no room")?;
 
     let new = local("filing");
@@ -362,7 +455,7 @@ pub fn file_letter(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let mut ops = vec![
         json!({ "op": "create", "ref": new, "room": ROOM_IN, "types": { FILING: { "filedAt": clock.now } } }),
         link("incoming", id),
-        link("correspondence", &correspondence),
+        link("correspondence", correspondence),
         link("filedBy", &host.me()),
         json!({ "op": "update", "id": id, "types": { INCOMING: {
             "state": if confirm { "unconfirmed" } else { "filed" },
@@ -370,21 +463,31 @@ pub fn file_letter(host: &dyn Host, params: &Value) -> Result<Value, String> {
         } } }),
         json!({ "op": "place", "id": id, "room": room }),
     ];
-    ops.extend(task(
-        id,
-        &line,
-        if confirm {
-            Todo::Confirm
-        } else {
-            Todo::Nothing
-        },
-    ));
+    let mut todo = if confirm {
+        Todo::Confirm
+    } else {
+        Todo::Nothing
+    };
+    if let Some((back, sent)) = back {
+        let day = attr_str(line, INCOMING, "receivedOn").ok_or("the line has no day")?;
+        ops.push(
+            json!({ "op": "link", "reference": "post:Incoming.returnOf", "from": id, "to": back }),
+        );
+        ops.push(json!({ "op": "update", "id": back, "types": { OUTGOING: { "state": "returned", "returnedOn": day } } }));
+        // a sender who does not read the correspondence could not see the letter
+        let sender = match one_ref(sent, "sender") {
+            Some(s) if belongs(sys, &s, &all_ends(sys, correspondence, "members")?)? => Some(s),
+            _ => None,
+        };
+        todo = Todo::Returned(sender);
+    }
+    ops.extend(task(id, line, todo));
     sys.order(&Value::Array(ops))?;
-    if let Some(document) = one_ref(&line, "document") {
+    if let Some(document) = one_ref(line, "document") {
         let view = sys.get(&document)?;
         release(sys, &document, &view, &room)?;
     }
-    Ok(json!({ "correspondence": correspondence, "opened": opened, "unconfirmed": confirm }))
+    Ok(confirm)
 }
 
 /// A closed correspondence takes no letters in either direction.
@@ -494,6 +597,7 @@ pub(crate) fn relocate(
 pub fn confirm_receipt(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let id = id_param(params, "incoming")?;
     need_line(host, id)?;
+    let note = text_param(params, "note")?;
     let sys = host.carrier(SYSTEM)?;
     let sys = sys.as_ref();
     let line = held(sys, id)?;
@@ -513,8 +617,12 @@ pub fn confirm_receipt(host: &dyn Host, params: &Value) -> Result<Value, String>
             "ask a member of the correspondence",
         ));
     }
+    let mut values = json!({ "confirmedAt": Clock::read(sys)?.now });
+    if let Some(note) = note {
+        values["confirmedNote"] = json!(note);
+    }
     let mut ops = vec![
-        json!({ "op": "update", "id": filing, "types": { FILING: { "confirmedAt": Clock::read(sys)?.now } } }),
+        json!({ "op": "update", "id": filing, "types": { FILING: values } }),
         json!({ "op": "link", "reference": "post:Filing.confirmedBy", "from": filing, "to": host.me() }),
         json!({ "op": "update", "id": id, "types": { INCOMING: { "state": "filed" } } }),
     ];
@@ -580,6 +688,11 @@ pub fn undo_filing(host: &dyn Host, params: &Value) -> Result<Value, String> {
         json!({ "op": "update", "id": id, "types": { INCOMING: { "state": "unfiled", "partyText": null } } }),
         json!({ "op": "remove", "id": id, "room": room }),
     ];
+    if let Some(back) = one_ref(&line, "returnOf") {
+        hold(sys, &back)?;
+        ops.push(json!({ "op": "unlink", "id": id, "end": "returnOf", "target": back }));
+        ops.push(json!({ "op": "update", "id": back, "types": { OUTGOING: { "state": "sent", "returnedOn": null } } }));
+    }
     ops.extend(task(id, &line, Todo::File));
     sys.order(&Value::Array(ops))?;
     Ok(json!({ "state": "unfiled" }))
@@ -629,7 +742,15 @@ pub fn correct_line(host: &dyn Host, params: &Value) -> Result<Value, String> {
             "undo the filing first, then ask for a confirmation",
         ));
     }
-    sys.order(&json!([{ "op": "update", "id": id, "types": { INCOMING: values } }]))?;
+    let mut ops = vec![];
+    if let (Some(day), Some(back)) = (values.get("receivedOn"), one_ref(&line, "returnOf")) {
+        hold(sys, &back)?;
+        ops.push(
+            json!({ "op": "update", "id": back, "types": { OUTGOING: { "returnedOn": day } } }),
+        );
+    }
+    ops.push(json!({ "op": "update", "id": id, "types": { INCOMING: values } }));
+    sys.order(&Value::Array(ops))?;
     Ok(json!({ "id": id }))
 }
 
@@ -669,7 +790,7 @@ pub fn void_letter(host: &dyn Host, params: &Value) -> Result<Value, String> {
     Ok(json!({ "state": "voided" }))
 }
 
-/// Hook `guardLine` (phase `before`): number, sender, state and scan of a line are written by the
+/// Hook `guardLine` (phase `before`): number, sender, state, scan and `returnOf` of a line are written by the
 /// module's operations only, so that the book says what happened to the letter. The rest of a line
 /// is left to the rights of the caller.
 pub fn guard_line(host: &dyn Host, params: &Value) -> Result<Value, String> {
@@ -677,7 +798,7 @@ pub fn guard_line(host: &dyn Host, params: &Value) -> Result<Value, String> {
         Value::Null => ["number", "partyText", "state"]
             .into_iter()
             .find(|k| params["op"]["types"][INCOMING].get(k).is_some()),
-        _ => Some("document"),
+        end => end.as_str(),
     };
     let Some(field) = fixed else {
         return Ok(json!({}));

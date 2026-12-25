@@ -28,9 +28,9 @@ back, numbering, correcting and voiding lines, and the book of outgoing letters.
 | `openCorrespondence` | `withPerson` or `withCompany`, `topic?`, `members?` | profile `postOffice` | `{id, created}` |
 | `changeMembers` | `correspondence`, `add?`, `remove?` | members of the correspondence and profile `manager`; only a person | `{members}` |
 | `createChannel` | `name`, `from?`, `description?` | profile `manager` | `{id, room}` |
-| `noteLetter` | `from`, `receivedOn?`, `subject?`, `note?` | profile `postOffice` | `{id, number}` |
-| `fileLetter` | `incoming`, and `correspondence` or what `openCorrespondence` takes | profile `postOffice` | `{correspondence, opened, unconfirmed}` |
-| `confirmReceipt` | `incoming` | members of the correspondence; only a person | `{state}` |
+| `noteLetter` | `from` or `returnOf`, `receivedOn?`, `subject?`, `note?` | profile `postOffice` | `{id, number}` |
+| `fileLetter` | `incoming`, and `correspondence`, `returnOf` or what `openCorrespondence` takes | profile `postOffice` | `{correspondence, opened, unconfirmed}` |
+| `confirmReceipt` | `incoming`, `note?` | members of the correspondence; only a person | `{state}` |
 | `undoFiling` | `incoming`, `reason` | members of the correspondence; profile `postOffice` within `undoDays` | `{state}` |
 | `correctLine` | `incoming`, `receivedOn?`, `subject?`, `confirmReceipt?` | profile `postOffice` | `{id}` |
 | `voidLetter` | `incoming`, `reason` | profile `postOffice` | `{state}` |
@@ -74,6 +74,13 @@ it there. Undoing a filing brings it back; both steps stay in the book.
 A letter goes back only to the channel it came from. A frozen document neither leaves its channel nor
 returns to it (`dms.frozen_in_channel`): file it first, freeze it afterwards.
 
+**A letter of ours that came back** is filed with `returnOf`, the line in the book of outgoing letters;
+without a scan `noteLetter` takes `returnOf` in place of `from`. It goes to the correspondence it was
+sent from, and the sent letter becomes `returned` with the day in `returnedOn`. Its sender gets the task
+to see to it, or any correspondent if there is no sender or the sender does not read the
+correspondence. `confirmReceipt` ends the task, with a `note` on what was done. Undoing the filing makes the
+letter `sent` again.
+
 ## Outgoing letters
 
 A letter for `submit`:
@@ -101,7 +108,7 @@ messengers the module asks for the proof `proofDays` after sending.
 **For modules.** Require `post`, give the module's account the profile `post:submitter` and call
 `post:submit` from an operation. The module `post` calls nobody back. The line points at your object
 with `about`; seen from your object that end is `outgoingPost`, so a filter of yours may say
-`outgoingPost.sentOn < today()`. The named filters `@post:sent`, `@post:rejected` and
+`outgoingPost.sentOn < today()`; `returnedOn` is the day a letter came back. The named filters `@post:sent`, `@post:rejected` and
 `@post:returned` list lines. On the day of recording the post office may correct
 `sentOn` or void the line, which empties `sentOn`; from the next day on it stands,
 also when the letter never went: no operation corrects that yet. Do not freeze your object before the letter is sent.

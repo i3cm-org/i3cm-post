@@ -45,7 +45,7 @@ export class Incoming {
   /** The sender's name as text, as it was when the letter was filed. */
   @indexed @searchable partyText?: string;
   @searchable subject?: string;
-  /** One of our own letters that came back. */
+  /** One of our own letters that came back; set and taken off with the filing. */
   returnOf?: Ref<Outgoing, "returns">;
   /** Asks for a confirmation of this letter alone. */
   confirmReceipt?: boolean;
@@ -69,6 +69,8 @@ export class Filing {
   filedBy!: Ref<Carrier, "filedLetters">;
   confirmedAt?: DateTime;
   confirmedBy?: Ref<Carrier, "confirmedLetters">;
+  /** What was done, such as about a letter that came back. */
+  confirmedNote?: string;
   @indexed undoneAt?: DateTime;
   undoneBy?: Ref<Carrier, "undoneFilings">;
   undoneReason?: string;
@@ -99,6 +101,8 @@ export class Outgoing {
   sentBy?: Ref<Carrier, "dispatchedLetters">;
   /** The day it was recorded as sent; only on that day the post office corrects `sentOn`. */
   recordedOn?: LocalDate;
+  /** The day it came back, exactly while `state` is `returned`. */
+  @indexed returnedOn?: LocalDate;
   /** Who handed the letter in: a person or the account of a module. */
   submittedBy?: Ref<Carrier, "submittedLetters">;
   /** The post office sees the line only, never the letter. */

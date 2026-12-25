@@ -652,3 +652,108 @@ fn nobody_writes_a_line_past_the_operations() {
         "post.only_by_operation"
     );
 }
+
+fn sent(k: &Kernel, account: &str, letter: Value) -> String {
+    let closed = letter["confidential"] == true;
+    let id = line(k, account, letter);
+    if closed {
+        on(k, account, "markPrinted", &id, json!({})).unwrap();
+    }
+    on(k, "office", "recordSent", &id, json!({})).unwrap();
+    id
+}
+
+fn came_back(k: &Kernel, sent: &str) -> String {
+    let r = k.call("office", "noteLetter", json!({ "returnOf": sent }));
+    r.unwrap()["id"].as_str().unwrap().into()
+}
+
+#[test]
+fn a_letter_that_came_back_goes_to_its_sender() {
+    let k = office();
+    // `ben` reads the correspondence
+    let id = sent(
+        &k,
+        "ben",
+        with(json!({ "confidential": true, "topic": "Staff" })),
+    );
+    let r = came_back(&k, &id);
+    let o = k.obj(&id);
+    assert_eq!(o.attrs["state"], "returned");
+    assert_eq!(o.attrs["returnedOn"], "2026-12-24");
+    let back = k.obj(&r);
+    assert_eq!(back.attrs["state"], "unconfirmed");
+    assert_eq!(back.attrs["partyText"], "Building Authority");
+    assert_eq!(k.refs(&r, "returnOf"), std::slice::from_ref(&id));
+    assert!(back.rooms.contains(&room(&k, &id)));
+    assert_eq!(k.refs(&r, "assignees"), ["ben"]);
+    assert_eq!(back.more[TASK].get("role"), None);
+    // it comes back only once
+    let again = k.call("office", "noteLetter", json!({ "returnOf": id }));
+    assert_eq!(error_id(again), "post.wrong_state");
+    // the day follows the line
+    let day = json!({ "incoming": r, "receivedOn": "2026-12-23" });
+    k.call("office", "correctLine", day).unwrap();
+    assert_eq!(k.obj(&id).attrs["returnedOn"], "2026-12-23");
+    let done = json!({ "incoming": r, "note": "new address asked for" });
+    k.call("ben", "confirmReceipt", done).unwrap();
+    assert!(!k.obj(&r).more.contains_key(TASK));
+    let filing = k.obj(&k.refs(&r, "filings")[0]);
+    assert_eq!(filing.attrs["confirmedNote"], "new address asked for");
+    assert_eq!(state(&k, &id), "returned");
+}
+
+#[test]
+fn a_returned_letter_nobody_sent_in_person_goes_to_the_correspondents() {
+    let k = office();
+    let id = sent(&k, "dunning", reminder("r-1"));
+    let r = came_back(&k, &id);
+    assert_eq!(k.obj(&r).more[TASK]["role"], "post:correspondent");
+    assert!(k.refs(&r, "assignees").is_empty());
+    // a sender who does not read the correspondence
+    let id = sent(&k, "ben", one());
+    let r = came_back(&k, &id);
+    assert_eq!(k.obj(&r).more[TASK]["role"], "post:correspondent");
+}
+
+#[test]
+fn undoing_the_filing_makes_a_returned_letter_sent_again() {
+    let k = office();
+    let id = sent(&k, "ben", one());
+    let r = came_back(&k, &id);
+    let undo = json!({ "incoming": r, "reason": "another letter" });
+    k.call("office", "undoFiling", undo).unwrap();
+    assert_eq!(state(&k, &id), "sent");
+    assert!(
+        k.obj(&id)
+            .attrs
+            .get("returnedOn")
+            .is_none_or(Value::is_null)
+    );
+    assert!(k.refs(&r, "returnOf").is_empty());
+    assert_eq!(k.obj(&r).more[TASK]["role"], "post:postOffice");
+    // filed anew
+    let file = json!({ "incoming": r, "returnOf": id });
+    k.call("office", "fileLetter", file).unwrap();
+    assert_eq!(state(&k, &id), "returned");
+}
+
+#[test]
+fn only_a_sent_letter_comes_back_and_only_by_operation() {
+    let k = office();
+    let id = line(&k, "ben", one());
+    let note = |extra: Value| {
+        let mut p = json!({ "returnOf": id });
+        for (key, x) in extra.as_object().unwrap() {
+            p[key] = x.clone();
+        }
+        error_id(k.call("office", "noteLetter", p))
+    };
+    assert_eq!(note(json!({})), "post.wrong_state");
+    assert_eq!(note(json!({ "from": "City" })), "post.bad_params");
+    assert_eq!(note(json!({ "topic": "Staff" })), "post.bad_params");
+    let wrong = k.call("office", "noteLetter", json!({ "returnOf": "city" }));
+    assert_eq!(error_id(wrong), "post.wrong_type");
+    let other = k.call("ben", "noteLetter", json!({ "returnOf": id }));
+    assert_eq!(error_id(other), "post.not_permitted");
+}

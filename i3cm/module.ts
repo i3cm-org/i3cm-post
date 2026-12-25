@@ -143,11 +143,13 @@ export const placements = [
  *   because it decides who reads letters.
  * - `createChannel {name, from?, description?}` makes a channel where scanned letters arrive, with a room
  *   of its own, for whoever may write the settings (`manager`); answers `{id, room}`.
- * - `noteLetter {from, receivedOn?, subject?, note?}` enters a letter that is not scanned; answers
- *   `{id, number}`.
+ * - `noteLetter {from | returnOf, receivedOn?, subject?, note?}` enters a letter that is not scanned;
+ *   answers `{id, number}`. With `returnOf` it is filed at once, as below.
  * - `fileLetter {incoming, correspondence | withPerson | withCompany, topic?, members?}` moves a
  *   letter to a correspondence, opened if need be; answers `{correspondence, opened, unconfirmed}`.
- * - `confirmReceipt {incoming}` for the members of the correspondence.
+ *   With `returnOf` in place of the correspondence it is a sent letter that came back: it goes to the
+ *   correspondence it was sent from, the sent letter becomes `returned`, and its sender is asked.
+ * - `confirmReceipt {incoming, note?}` for the members of the correspondence.
  * - `undoFiling {incoming, reason}` takes the letter back: members always, `postOffice` within
  *   `undoDays`.
  * - `correctLine {incoming, receivedOn?, subject?, confirmReceipt?}` for `postOffice`.
@@ -174,7 +176,7 @@ export const placements = [
  *   memberships follow `members`.
  * - `checkCorrespondence`: the rules on the end state of each order.
  * - `guardChannel`: only `createChannel` makes a post channel.
- * - `guardLine`: number, sender, state and scan of a line are written by the module only.
+ * - `guardLine`: number, sender, state, scan and `returnOf` of a line are written by the module only.
  * - `checkIncoming`: the same for the lines of the book of incoming letters.
  * - `guardOutgoing`, `checkOutgoing`: the same for the book of outgoing letters.
  * - `setUp`: the settings with their defaults.
@@ -218,6 +220,8 @@ export const hooks: HookDef[] = [
   { type: "post:Incoming", on: "update", phase: "before", op: "guardLine" },
   { type: "post:Incoming", on: "link", end: "document", phase: "before", op: "guardLine" },
   { type: "post:Incoming", on: "unlink", end: "document", phase: "before", op: "guardLine" },
+  { type: "post:Incoming", on: "link", end: "returnOf", phase: "before", op: "guardLine" },
+  { type: "post:Incoming", on: "unlink", end: "returnOf", phase: "before", op: "guardLine" },
   { type: "post:Incoming", phase: "transaction", on: ["create", "attach", "update", "link", "unlink", "part"], op: "checkIncoming" },
   { type: "post:Outgoing", on: "update", phase: "before", op: "guardOutgoing" },
   { type: "post:Outgoing", on: "link", end: "correspondence", phase: "before", op: "guardOutgoing" },

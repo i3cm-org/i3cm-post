@@ -123,6 +123,7 @@ fn reference(name: &str) -> (&'static str, &'static str, &'static str) {
         "post:Correspondence.room" => ("room", "correspondence", "base:Room"),
         "post:Config.defaultMembers" => ("defaultMembers", "defaultForPost", "base:Carrier"),
         "post:Incoming.document" => ("document", "incomingLetter", "dms:Document"),
+        "post:Incoming.returnOf" => ("returnOf", "returns", OUTGOING),
         "post:Filing.incoming" => ("incoming", "filings", INCOMING),
         "post:Filing.correspondence" => ("correspondence", "filings", CORRESPONDENCE),
         "post:Filing.filedBy" => ("filedBy", "filedLetters", "base:Carrier"),

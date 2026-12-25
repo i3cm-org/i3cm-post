@@ -1014,7 +1014,7 @@ pub fn guard_outgoing(host: &dyn Host, params: &Value) -> Result<Value, String> 
 }
 
 /// Hook `checkOutgoing` (phase `transaction`), as `system`: only the module makes a line; it has a
-/// number and a day exactly when it was sent; and a confidential letter never lies where the post
+/// number and a day exactly when it was sent, and a day of return exactly when it came back; and a confidential letter never lies where the post
 /// office reads it.
 pub fn check_outgoing(sys: &dyn Host, params: &Value) -> Result<Value, String> {
     let dispatch = module_room(sys, ROOM_DISPATCH)?;
@@ -1035,7 +1035,9 @@ pub fn check_outgoing(sys: &dyn Host, params: &Value) -> Result<Value, String> {
         let sent = state_is(&line, &["sent", "returned"]);
         let numbered = sent || state_is(&line, &["voided"]);
         let has = |k: &str| attr_str(&line, OUTGOING, k).is_some();
-        let mut wrong = has("number") != numbered || has("sentOn") != sent;
+        let mut wrong = has("number") != numbered
+            || has("sentOn") != sent
+            || has("returnedOn") != state_is(&line, &["returned"]);
         if is_confidential(&line) {
             for d in all_ends(sys, id, "enclosures")? {
                 wrong |= sys.get(&d)?["rooms"]
