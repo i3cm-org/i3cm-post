@@ -102,7 +102,7 @@ export const cameBack = aspect("cameBack", {
 /** Proofs of sending still missing, by kind. */
 export const missingProofs = aspect("missingProofs", {
   entry: {
-    type: "post:Proof", groupBy: ["expected"], where: "receivedOn.empty() and waivedReason.empty() and outgoing.state = 'sent'",
+    type: "post:Proof", groupBy: ["expected"], where: "receivedOn.empty() and waivedReason.empty() and outgoing.state in ('sent', 'returned')",
     groupTabs: [{ letters: { columns: { number: "outgoing.number", sentOn: "outgoing.sentOn", partyText: "outgoing.partyText", subject: "outgoing.subject", trackingNumber: "trackingNumber" } } }],
   },
   nodes: {
@@ -143,10 +143,13 @@ export const incoming = aspect("incoming", {
   nodes: { "post:Incoming": incomingNode, "dms:Document": documentNode },
 });
 
-/** The book of outgoing letters by year and month of sending; letters not sent yet stand in a group of their own. */
+/**
+ * The book of outgoing letters by the year in the number, then by month of sending. So a voided letter,
+ * which has no day of sending, stays among the numbers of its year; letters not sent yet have no number.
+ */
 export const outgoing = aspect("outgoing", {
   entry: {
-    type: "post:Outgoing", groupBy: ["sentOn.toString().substring(0, 4)", "sentOn.toString().substring(0, 7)"],
+    type: "post:Outgoing", groupBy: ["number.substring(0, 6)", "sentOn.toString().substring(0, 7)"],
     groupTabs: [
       { letters: { columns: { number: "number", sentOn: "sentOn", partyText: "partyText", addressText: "addressText", subject: "subject", method: "method", state: "state", returnedOn: "returnedOn", voidedReason: "ofType(`post:Voided`).voidedReason" } } },
       { letters: { columns: { number: "number", sentOn: "sentOn", partyText: "partyText", addressText: "addressText", subject: "subject", method: "method", state: "state", returnedOn: "returnedOn", voidedReason: "ofType(`post:Voided`).voidedReason" } } },

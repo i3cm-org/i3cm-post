@@ -403,7 +403,14 @@ fn everyone_finds_their_own_letters_and_no_others() {
     assert_eq!(ids(&handed_in), [second.clone(), first.clone()]);
     let next = mine("ben", json!({ "handedIn": true, "offset": 1 })).unwrap();
     assert_eq!((ids(&next), &next["total"]), (vec![first], &json!(2)));
-    assert_eq!(ids(&mine("dora", json!({})).unwrap()), [second]);
+    assert_eq!(ids(&mine("dora", json!({})).unwrap()), [second.clone()]);
+    for i in 0..50 {
+        line(&k, "dora", with(json!({ "subject": format!("No. {i}") })));
+    }
+    let page = mine("dora", json!({})).unwrap();
+    assert_eq!((ids(&page).len(), &page["total"]), (50, &json!(51)));
+    let rest = mine("dora", json!({ "offset": 50 })).unwrap();
+    assert_eq!(ids(&rest), [second]);
     let none = mine("nobody", json!({})).unwrap();
     assert_eq!(none, json!({ "letters": [], "total": 0 }));
     let e = mine("ben", json!({ "offset": -1 })).unwrap_err();

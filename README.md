@@ -159,18 +159,20 @@ Every view shows only what the caller may read.
 | View | Shows |
 |---|---|
 | `toFile` | letters nobody has filed yet, with what an agent suggests |
-| `newLetters` | letters filed in the last 14 days in a correspondence the caller belongs to |
-| `toConfirm` | letters whose receipt nobody has confirmed yet |
+| `newLetters` | letters filed in the last 14 days in a correspondence the caller belongs to, by the day in UTC |
+| `toConfirm` | letters whose receipt nobody has confirmed yet, and letters of ours that came back and are not dealt with |
 | `toSend` | letters to go out, and those stopped after they were printed |
 | `cameBack` | letters the post office gave back, and those that came back and are not dealt with yet |
-| `missingProofs` | sent letters whose proof of sending is missing |
+| `missingProofs` | sent letters without their proof of sending, from the day they were sent |
 | `scansWithoutLine` | scans in a post channel that have had no line for 15 minutes |
 | `myCorrespondences` | open correspondences the caller belongs to |
-| `incoming`, `outgoing` | the two books by year and month |
+| `incoming`, `outgoing` | the two books by year and month; a voided outgoing letter stands in the year of its number, without a month |
 | `correspondences` | all correspondences, each with its letters in both directions |
 
 Whoever hands in a letter reads its line only as a member of the correspondence, so no view lists
-one's own letters: the operation `myLetters` does.
+one's own letters: the operation `myLetters` does. It shows the line, never the letter, to whoever is named
+as its sender or handed it in, also after they left the correspondence. A letter sent in the name of a
+group is found only by whoever handed it in.
 
 The tab `letters` of a year or a month exports the book as CSV or XLSX
 (`GET /v1/aspects/post:incoming/tab?node=…&tab=letters&format=xlsx`), at most 20,000 lines at once.
