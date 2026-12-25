@@ -173,6 +173,7 @@ export const placements = [
  * - `onCorrespondence`: the room, the group and its assignment for a new correspondence; the
  *   memberships follow `members`.
  * - `checkCorrespondence`: the rules on the end state of each order.
+ * - `guardChannel`: only `createChannel` makes a post channel.
  * - `guardLine`: number, sender, state and scan of a line are written by the module only.
  * - `checkIncoming`: the same for the lines of the book of incoming letters.
  * - `guardOutgoing`, `checkOutgoing`: the same for the book of outgoing letters.
@@ -201,6 +202,7 @@ export const operations: OperationDef[] = [
   { name: "tend" },
   { name: "guardOutgoing", impersonates: ["system"], hookOnly: true },
   { name: "checkOutgoing", hookOnly: true },
+  { name: "guardChannel", impersonates: ["system"], hookOnly: true },
   { name: "guardLine", impersonates: ["system"], hookOnly: true },
   { name: "checkIncoming", hookOnly: true },
   { name: "onCorrespondence", impersonates: ["access"], hookOnly: true },
@@ -212,6 +214,7 @@ export const hooks: HookDef[] = [
   { type: "post:Correspondence", on: "link", end: "members", phase: "after", op: "onCorrespondence" },
   { type: "post:Correspondence", on: "unlink", end: "members", phase: "after", op: "onCorrespondence" },
   { type: "post:Correspondence", phase: "transaction", on: ["create", "attach", "update", "link", "unlink"], op: "checkCorrespondence" },
+  { type: "post:PostChannel", on: "create", phase: "before", op: "guardChannel" },
   { type: "post:Incoming", on: "update", phase: "before", op: "guardLine" },
   { type: "post:Incoming", on: "link", end: "document", phase: "before", op: "guardLine" },
   { type: "post:Incoming", on: "unlink", end: "document", phase: "before", op: "guardLine" },

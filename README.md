@@ -18,7 +18,8 @@ filters and views, the code for correspondences (opening one with its room, its 
 readers, changing the readers, the settings, the counters behind the numbers) and the code for the
 two books. The code has unit tests. On kernel
 0.13.0-alpha.1 with `tasks` 0.8.0-alpha.1 and `dms` 0.7.0-alpha.3 these were tried: opening
-correspondences, changing readers, taking in scans, numbering, correcting and voiding lines.
+correspondences, changing readers, taking in scans, numbering, correcting and voiding lines, and the
+book of outgoing letters. Post channels and filing a scan have unit tests only.
 
 ## Operations
 
@@ -53,8 +54,13 @@ agent finds correspondences but cannot open one: the kernel lets it grant nothin
 
 `createChannel` makes a channel where scanned letters arrive, with a room of its own that whoever has
 the profile `postOffice` reads. Give the account of the scanner the profile `scanner`; it delivers with
-`dms:import` into the channel. A channel made with `dms` does not work here: `dms` lets letters go only
-from a channel this module made.
+`dms:import` into the channel. A channel made with `dms` cannot become a
+post channel: `dms` lets letters go only from a channel this module made.
+
+The manager pauses or retires a channel and clears its faults with the operations of `dms`
+(`setChannelState`, `resolveChannel`). `dms` gives no task when such a channel fails; its views show
+the fault. No operation deletes a channel yet. A retired channel takes no letter back, so undoing a
+filing is refused with `dms.channel_retired`.
 
 Every minute the schedule `takeIn` gives each new document there, from the day `from` on (today, unless
 named), a line, at most 20 in one run; parts of archives and duplicates get none. A letter counts as
@@ -123,8 +129,8 @@ rights at rooms that hold no correspondences, and at the root only to administra
 | `ops/component/` | the WebAssembly component that implements the trait with the kernel's interface; builds only for `wasm32-wasip2` |
 | `ops/wit/` | the kernel's interface `i3cm:module` 0.12.0, copied from kernel 0.13.0-alpha.1 |
 
-The module has two accounts. `system` keeps correspondences, settings and counters and grants
-nothing. `access` makes rooms, groups and assignments; only the hook `onCorrespondence` acts as it.
+The module has two accounts. `system` keeps correspondences, both books, settings and counters, makes the
+post channels and grants nothing. `access` makes rooms, groups and assignments; only the hook `onCorrespondence` acts as it.
 
 ## Building and testing
 

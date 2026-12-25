@@ -416,6 +416,18 @@ fn the_manager_makes_a_channel() {
 }
 
 #[test]
+fn a_channel_of_dms_does_not_become_a_post_channel() {
+    let k = office();
+    k.state
+        .borrow_mut()
+        .put("other", "dms:Channel", "root", json!({ "name": "other" }));
+    let mark = json!({ "op": "attach", "id": "other", "type": "post:PostChannel", "values": { "from": "2026-12-01" } });
+    refused(&k, "post.only_by_operation", |k| {
+        k.plain("admin", json!([mark]))
+    });
+}
+
+#[test]
 fn a_frozen_scan_is_not_filed() {
     let k = office();
     let id = line(&k, "a");

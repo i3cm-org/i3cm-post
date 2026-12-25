@@ -184,6 +184,8 @@ struct State {
     meanwhile: Vec<(String, Meanwhile)>,
     /// The day in the tenant's time zone; empty: 2026-12-24.
     today: String,
+    /// Rooms a document lies in only by a rule that ends with the order.
+    ending: BTreeSet<(String, String)>,
     /// Documents a rule of `dms` keeps in the room of their channel.
     kept: BTreeSet<String>,
     /// The checksum of the content of a document.
@@ -444,6 +446,14 @@ impl Kernel {
         if let Some(e) = self.state.borrow().doomed.clone() {
             return Err(e);
         }
+        let ending = std::mem::take(&mut self.state.borrow_mut().ending);
+        for (id, room) in ending {
+            let mut s = self.state.borrow_mut();
+            if !s.kept.contains(&id) {
+                let o = s.objects.get_mut(&id).unwrap();
+                o.rooms.retain(|r| *r != room);
+            }
+        }
         let touched = self.state.borrow().touched.clone();
         let changed: Vec<&String> = touched
             .keys()
@@ -674,10 +684,7 @@ impl Handle<'_> {
                 let from = k.refs(&channel, "channelRoom").remove(0);
                 self.order(&json!([{ "op": "place", "id": id, "room": room }]))?;
                 let mut s = k.state.borrow_mut();
-                if !s.kept.contains(id) {
-                    let rooms = &mut s.objects.get_mut(id).unwrap().rooms;
-                    rooms.retain(|r| *r != from);
-                }
+                s.ending.insert((id.into(), from));
                 s.drop_refs(id, "channel", &channel);
                 s.drop_refs(&channel, "arrivals", id);
                 s.link("dms:Channel.channelReleased", &channel, id);
@@ -771,6 +778,9 @@ impl Handle<'_> {
                     "create"
                 };
                 k.need(&self.account, art, t, std::slice::from_ref(&room))?;
+                for (t, _) in &more {
+                    self.hooks("before", "create", "", t, None, op)?;
+                }
                 for unique in ["key", "name", "submissionKey"] {
                     let same = |o: &Obj| o.t == *t && o.attrs.get(unique) == values.get(unique);
                     let applies = unique != "name" || t == "base:Group";
@@ -915,6 +925,9 @@ impl Handle<'_> {
                 let o = self.live(&id)?;
                 let attach = op["op"] == "attach";
                 let art = if attach { "create" } else { "delete" };
+                if attach {
+                    self.hooks("before", "create", &id, t, None, op)?;
+                }
                 k.need(&self.account, art, t, &o.rooms)?;
                 if attach == o.more.contains_key(t) {
                     return Err(kernel_error("type.state", json!({ "id": id, "type": t })));
@@ -1179,7 +1192,14 @@ impl Host for Handle<'_> {
             .iter()
             .filter(|r| self.kernel.reads(&self.account, r))
             .collect();
-        let mut view = json!({ "id": id, "rooms": rooms, "parts": parts, "references": refs });
+        let placements: Vec<Value> = {
+            let s = self.kernel.state.borrow();
+            let rule = |r: &str| s.ending.contains(&(id.into(), r.into()));
+            let origin = |r: &str| if rule(r) { "rule" } else { "own" };
+            let one = |r: &&String| json!({ "room": r, "origin": origin(r) });
+            rooms.iter().map(one).collect()
+        };
+        let mut view = json!({ "id": id, "rooms": rooms, "placements": placements, "parts": parts, "references": refs });
         if let Some(sha) = self.kernel.state.borrow().contents.get(id) {
             view["content"] = json!({ "sha256": sha, "mediaType": if sha == "zip" { "application/zip" } else { "application/pdf" }, "filename": "letter.pdf", "size": 1 });
         }

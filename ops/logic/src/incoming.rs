@@ -184,6 +184,20 @@ pub(crate) fn released(id: &str, view: &Value) -> Vec<Value> {
 
 // ---------- scans ----------
 
+/// Hook at `PostChannel`, before a create: a channel marked past `createChannel` would fill the book
+/// with letters that can never be filed.
+pub fn guard_channel(host: &dyn Host, _params: &Value) -> Result<Value, String> {
+    if host.me() == host.carrier(SYSTEM)?.me() {
+        return Ok(json!({}));
+    }
+    Err(error(
+        "post.only_by_operation",
+        "only the module makes a post channel",
+        json!({}),
+        "call the operation createChannel; a channel made with dms cannot become a post channel",
+    ))
+}
+
 /// Operation `createChannel`: a channel for scanned letters in a room of its own below
 /// `post-scans`. The module makes it itself and has `dms` adopt it, because `dms` lets documents go
 /// only to the module a channel belongs to.
@@ -390,7 +404,8 @@ fn release(sys: &dyn Host, document: &str, view: &Value, room: &str) -> Result<(
         &json!({ "id": document, "room": room }),
     )?;
     align(sys, done)?;
-    gone_from(sys, document, &from)
+    // the rule of `dms` that placed it there as well ends only with the order: `checkIncoming` looks again
+    gone_from(sys, document, &from, true)
 }
 
 /// Lets the images and parts `dms` keeps beside a document follow it, from the answer `done` on.
@@ -401,17 +416,40 @@ fn align(sys: &dyn Host, mut done: Value) -> Result<(), String> {
     Ok(())
 }
 
-/// Whoever reads the old room would go on reading a letter that also stayed there.
-fn gone_from(sys: &dyn Host, document: &str, room: &str) -> Result<(), String> {
-    if !lies_in(&sys.get(document)?, room) {
-        return Ok(());
+/// Whoever reads the old room would go on reading a letter that also stayed there. A placement by a
+/// rule counts unless `rule_ends`: rules are applied when the order ends.
+fn gone_from(sys: &dyn Host, document: &str, room: &str, rule_ends: bool) -> Result<(), String> {
+    let view = sys.get(document)?;
+    let stays = view["placements"]
+        .as_array()
+        .ok_or("the kernel names no placements")?
+        .iter()
+        .any(|p| p["room"] == room && !(rule_ends && p["origin"] == "rule"));
+    if stays {
+        return Err(letter_stays(document, room));
     }
-    Err(error(
+    Ok(())
+}
+
+fn letter_stays(document: &str, room: &str) -> String {
+    error(
         "post.letter_stays",
         "the letter cannot leave the room it lies in",
         json!({ "id": document, "room": room }),
         "ask the tenant administrator: another rule or a whole it is part of keeps the letter there",
-    ))
+    )
+}
+
+/// The room of a post channel a filed scan still lies in, if any.
+fn still_in_channel(sys: &dyn Host, document: &str) -> Result<Option<String>, String> {
+    let scans = module_room(sys, ROOM_SCANS)?;
+    for room in sys.get(document)?["rooms"].as_array().into_iter().flatten() {
+        let room = room.as_str().ok_or("a room without an ID")?;
+        if one_ref(&sys.get(room)?, "parent").as_ref() == Some(&scans) {
+            return Ok(Some(room.into()));
+        }
+    }
+    Ok(None)
 }
 
 /// Takes a letter from one room to another; other rooms it lies in stay. The images and parts that
@@ -435,7 +473,7 @@ pub(crate) fn relocate(
     }
     sys.order(&Value::Array(ops))?;
     align(sys, json!({ "more": true, "next": { "id": document } }))?;
-    from.map_or(Ok(()), |from| gone_from(sys, document, from))
+    from.map_or(Ok(()), |from| gone_from(sys, document, from, false))
 }
 
 /// Operation `confirmReceipt`: a member of the correspondence has the letter. One is enough.
@@ -520,7 +558,7 @@ pub fn undo_filing(host: &dyn Host, params: &Value) -> Result<Value, String> {
             &json!({ "id": document, "channel": channel, "from": room }),
         )?;
         align(sys, done)?;
-        gone_from(sys, &document, &room)?;
+        gone_from(sys, &document, &room, false)?;
     }
     let mut ops = vec![
         json!({ "op": "update", "id": filing, "types": { FILING: { "undoneAt": clock.now, "undoneReason": reason } } }),
@@ -661,7 +699,8 @@ pub fn check_incoming(sys: &dyn Host, params: &Value) -> Result<Value, String> {
         for f in all_ends(sys, id, "filings")? {
             open += usize::from(attr_str(&sys.get(&f)?, FILING, "undoneAt").is_none());
         }
-        let filed = state_is(&sys.get(id)?, &["unconfirmed", "filed"]);
+        let line = sys.get(id)?;
+        let filed = state_is(&line, &["unconfirmed", "filed"]);
         if open != usize::from(filed) {
             return Err(error(
                 "post.filing_mismatch",
@@ -669,6 +708,12 @@ pub fn check_incoming(sys: &dyn Host, params: &Value) -> Result<Value, String> {
                 json!({ "id": id, "filings": open }),
                 "file and take back letters with fileLetter and undoFiling",
             ));
+        }
+        // here the placement rules have been applied
+        if let Some(document) = one_ref(&line, "document").filter(|_| filed)
+            && let Some(room) = still_in_channel(sys, &document)?
+        {
+            return Err(letter_stays(&document, &room));
         }
     }
     Ok(json!({}))
