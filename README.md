@@ -10,12 +10,15 @@ correspondence with each person or company.
 - **Outgoing letters.** Any module can hand in a letter. Whoever handles the post prints it, sends
   it and records it as sent.
 
-It needs the modules `tasks` and `dms`, and kernel 0.13.
+It needs kernel 0.13, `tasks`, and `dms` 0.6 or later (the `dms` 0.5 that comes with the kernel image
+has no channels: the module does not install with it).
 
 **State:** work in progress, nothing is released. The module holds the types, profiles, rooms,
 filters and views, the code for correspondences (opening one with its room, its group and its
 readers, changing the readers, the settings, the counters behind the numbers) and the code for the
-book of incoming letters. Nothing sends letters yet. The code has unit tests; it has not run on a kernel yet.
+book of incoming letters. Nothing sends letters yet. The code has unit tests. On kernel
+0.13.0-alpha.1 with `tasks` 0.8.0-alpha.1 and `dms` 0.7.0-alpha.3 these were tried: opening
+correspondences, changing readers, taking in scans, numbering, correcting and voiding lines.
 
 ## Operations
 
@@ -23,7 +26,6 @@ book of incoming letters. Nothing sends letters yet. The code has unit tests; it
 |---|---|---|---|
 | `openCorrespondence` | `withPerson` or `withCompany`, `topic?`, `members?` | profile `postOffice` | `{id, created}` |
 | `changeMembers` | `correspondence`, `add?`, `remove?` | members of the correspondence and profile `manager`; only a person | `{members}` |
-
 | `noteLetter` | `from`, `receivedOn?`, `subject?`, `note?` | profile `postOffice` | `{id, number}` |
 | `fileLetter` | `incoming`, and `correspondence` or what `openCorrespondence` takes | profile `postOffice` | `{correspondence, opened, unconfirmed}` |
 | `confirmReceipt` | `incoming` | members of the correspondence; only a person | `{state}` |
@@ -81,9 +83,8 @@ cargo build --locked --release --target wasm32-wasip2 -p post-ops
 ```
 
 The tests run against an in-memory stand-in for the kernel that takes the profiles, hooks and
-accounts from `i3cm/module.ts`, so a right missing there fails a test. What only a kernel can show
-is still open: activation, the placement rule, locks between orders that really run side by side,
-and the time one opening takes.
+accounts from `i3cm/module.ts`, so a right missing there fails a test. What only a kernel
+can show (activation, the placement rule, orders that really run side by side) is tried by hand.
 
 ## Checking
 
