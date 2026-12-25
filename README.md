@@ -83,8 +83,9 @@ letter `sent` again.
 
 ### Suggestions
 
-An agent with the profile `suggester` finds its work with the filter `@post:toSuggest`: letters nobody
-has filed, whose text is there and that carry no suggestion. It reads the scan and the names of the
+An agent with the profile `suggester` finds its work with the filter `@post:toSuggest` on
+`dms:Document`: scans whose text is there and whose line nobody has filed and carries no suggestion.
+The line is at the end `incomingLetter` of the scan. The agent reads the scan and the names of the
 correspondences, and attaches `post:Suggestion` to the line in an order of its own:
 
 ```json

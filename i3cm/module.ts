@@ -262,8 +262,8 @@ export const filters: Record<string, FilterDef> = {
   toTakeIn: { type: "dms:Document", where: "_createdAt >= channel.from and incomingLetter.empty() and container.empty() and duplicateOf.empty()" },
   /** Letters nobody has filed yet. */
   unfiled: { type: "post:Incoming", where: "state = 'unfiled'" },
-  /** Letters to suggest a filing for: not filed, their text is there, and nothing is suggested yet. */
-  toSuggest: { type: "post:Incoming", where: "state = 'unfiled' and document._texts.md.exists() and suggestedCorrespondence.empty() and suggestedName.empty()" },
+  /** Scans to suggest a filing for: their line is not filed, their text is there, and nothing is suggested yet. */
+  toSuggest: { type: "dms:Document", where: "_texts.md.exists() and incomingLetter.state = 'unfiled' and incomingLetter.suggestedCorrespondence.empty() and incomingLetter.suggestedName.empty()" },
   /** Filed letters whose receipt nobody has confirmed yet. */
   unconfirmed: { type: "post:Incoming", where: "state = 'unconfirmed'" },
   /** Sent letters and filed proofs not frozen yet that no work holds open any more. */
