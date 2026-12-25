@@ -10,7 +10,8 @@ use super::*;
 use crate::correspondence::{self, belongs};
 use crate::incoming::{
     Clock, DOCUMENT, MAX_TEXT, ROLE_OFFICE, TASK, VOIDED, day_param, days, held, id_param,
-    is_office, need_office, needed, refuse_closed, released, relocate, room_of, text_param, year,
+    is_office, need_office, needed, refuse_closed, released, relocate, room_of, taken_off,
+    text_param, year,
 };
 
 pub const OUTGOING: &str = "post:Outgoing";
@@ -171,13 +172,10 @@ const SEND: Todo = Todo {
 /// The operations that bring the task of a line in step; a line carries at most one.
 fn task(id: &str, view: &Value, todo: Option<Todo>) -> Vec<Value> {
     let has = attrs(view, TASK).is_some();
-    let mut ops = if has { released(id) } else { vec![] };
     let Some(todo) = todo else {
-        if has {
-            ops.push(json!({ "op": "detach", "id": id, "type": TASK }));
-        }
-        return ops;
+        return if has { taken_off(id) } else { vec![] };
     };
+    let mut ops = if has { released(id) } else { vec![] };
     let to = attr_str(view, OUTGOING, "partyText").unwrap_or_default();
     let subject = format!("{}: {to}", todo.what);
     if has {

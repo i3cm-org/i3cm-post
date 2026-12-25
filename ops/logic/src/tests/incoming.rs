@@ -485,6 +485,33 @@ fn whoever_took_the_task_does_not_hold_up_the_letter() {
 }
 
 #[test]
+fn what_a_task_is_about_stays_until_the_task_is_taken_off() {
+    let k = office();
+    let id = line(&k, "a");
+    {
+        let mut s = k.state.borrow_mut();
+        s.put("desk", "base:Room", "root", json!({ "name": "desk" }));
+        s.put("reminder", "dunning:Reminder", "desk", json!({}));
+        s.link("tasks:Task.concerns", &id, "reminder");
+    }
+    assert!(!k.reads("post:system", "reminder"));
+    let ask = json!({ "incoming": id, "confirmReceipt": true });
+    k.call("office", "correctLine", ask).unwrap();
+    assert_eq!(file(&k, &id).unwrap()["unconfirmed"], true);
+    assert_eq!(k.refs(&id, "concerns"), ["reminder"]);
+    k.call(
+        "office",
+        "undoFiling",
+        json!({ "incoming": id, "reason": "wrong" }),
+    )
+    .unwrap();
+    assert_eq!(k.refs(&id, "concerns"), ["reminder"]);
+    let void = json!({ "incoming": id, "reason": "blank" });
+    k.call("office", "voidLetter", void).unwrap();
+    assert!(k.refs(&id, "concerns").is_empty());
+}
+
+#[test]
 fn the_post_office_corrects_a_line() {
     let k = office();
     let id = line(&k, "a");

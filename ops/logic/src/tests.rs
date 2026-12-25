@@ -875,6 +875,9 @@ impl Handle<'_> {
                         "printedBy" => (OUTGOING, "printedLetters"),
                         other => panic!("no unlink of all at {other}"),
                     };
+                    if t == "tasks:Task" {
+                        assert_eq!(op["reference"], json!(format!("{t}.{end}")));
+                    }
                     k.need(&self.account, "write", t, &o.rooms)?;
                     for x in k.refs(&id, end) {
                         k.state.borrow_mut().drop_refs(&id, end, &x);

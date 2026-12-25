@@ -24,8 +24,10 @@ const ROLE_CORRESPONDENT: &str = "post:correspondent";
 const CHANNEL_KIND: &str = "letters";
 /// Lines one run of `takeIn` makes; the next run goes on.
 pub const MAX_LINES: usize = 20;
-/// The ends people fill at a task: whoever works on it, whoever is told, what it is about.
-const TASK_ENDS: [&str; 4] = ["assignees", "editor", "escalateTo", "concerns"];
+/// The ends that name people at a task: whoever works on it, whoever is told.
+const TASK_PEOPLE: [&str; 3] = ["assignees", "editor", "escalateTo"];
+/// The end that names what a task is about.
+const TASK_ABOUT: [&str; 1] = ["concerns"];
 pub(crate) const MAX_TEXT: usize = 500;
 
 // ---------- parameters and permission ----------
@@ -147,8 +149,8 @@ enum Todo {
     Nothing,
 }
 
-/// The operations that bring the task of a line in step. A task taken off or handed to another role
-/// loses the people named at it first: the kernel detaches no type whose ends are still linked.
+/// The operations that bring the task of a line in step. A task handed to another role loses the
+/// people named at it.
 fn task(id: &str, view: &Value, todo: Todo) -> Vec<Value> {
     let number = attr_str(view, INCOMING, "number").unwrap_or_default();
     let has = attrs(view, TASK).is_some();
@@ -159,9 +161,7 @@ fn task(id: &str, view: &Value, todo: Todo) -> Vec<Value> {
             if !has {
                 return vec![];
             }
-            let mut ops = released(id);
-            ops.push(json!({ "op": "detach", "id": id, "type": TASK }));
-            return ops;
+            return taken_off(id);
         }
     };
     let values = json!({ "subject": format!("{what} {number}"), "status": "open", "role": role });
@@ -173,12 +173,26 @@ fn task(id: &str, view: &Value, todo: Todo) -> Vec<Value> {
     ops
 }
 
-/// Empties the ends of the task a line carries. Every end, also one that looks empty: the view names
-/// nothing the module cannot read, and unlinking an empty end changes nothing.
+/// Unlinks the people named at the task a line carries.
 pub(crate) fn released(id: &str) -> Vec<Value> {
-    TASK_ENDS
-        .iter()
-        .map(|end| json!({ "op": "unlink", "id": id, "end": end }))
+    emptied(id, &TASK_PEOPLE)
+}
+
+/// Takes the task off a line, its ends first: the kernel detaches no type whose ends are still
+/// linked.
+pub(crate) fn taken_off(id: &str) -> Vec<Value> {
+    let mut ops = released(id);
+    ops.extend(emptied(id, &TASK_ABOUT));
+    ops.push(json!({ "op": "detach", "id": id, "type": TASK }));
+    ops
+}
+
+/// Empties ends of the task, also those that look empty: the view names nothing the module cannot
+/// read, and unlinking an empty end changes nothing. The reference is named because another type at
+/// the line may have an end of the same name.
+fn emptied(id: &str, ends: &[&str]) -> Vec<Value> {
+    ends.iter()
+        .map(|end| json!({ "op": "unlink", "id": id, "end": end, "reference": format!("{TASK}.{end}") }))
         .collect()
 }
 
