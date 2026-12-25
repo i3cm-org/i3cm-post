@@ -69,7 +69,7 @@ export class Filing {
   filedBy!: Ref<Carrier, "filedLetters">;
   confirmedAt?: DateTime;
   confirmedBy?: Ref<Carrier, "confirmedLetters">;
-  /** What was done, such as about a letter that came back. */
+  /** What was done, such as about a letter that came back. The post office reads it, so there is none in a confidential correspondence. */
   confirmedNote?: string;
   @indexed undoneAt?: DateTime;
   undoneBy?: Ref<Carrier, "undoneFilings">;

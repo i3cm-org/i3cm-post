@@ -677,6 +677,13 @@ fn a_letter_that_came_back_goes_to_its_sender() {
         "ben",
         with(json!({ "confidential": true, "topic": "Staff" })),
     );
+    k.state
+        .borrow_mut()
+        .objects
+        .get_mut(&id)
+        .unwrap()
+        .attrs
+        .insert("sentOn".into(), json!("2026-12-23"));
     let r = came_back(&k, &id);
     let o = k.obj(&id);
     assert_eq!(o.attrs["state"], "returned");
@@ -695,11 +702,16 @@ fn a_letter_that_came_back_goes_to_its_sender() {
     let day = json!({ "incoming": r, "receivedOn": "2026-12-23" });
     k.call("office", "correctLine", day).unwrap();
     assert_eq!(k.obj(&id).attrs["returnedOn"], "2026-12-23");
-    let done = json!({ "incoming": r, "note": "new address asked for" });
-    k.call("ben", "confirmReceipt", done).unwrap();
+    let early = json!({ "incoming": r, "receivedOn": "2026-12-22" });
+    let early = k.call("office", "correctLine", early);
+    assert_eq!(error_id(early), "post.before_sent");
+    // the post office would read the note
+    let note = json!({ "incoming": r, "note": "new address asked for" });
+    let note = k.call("ben", "confirmReceipt", note);
+    assert_eq!(error_id(note), "post.note_not_confidential");
+    k.call("ben", "confirmReceipt", json!({ "incoming": r }))
+        .unwrap();
     assert!(!k.obj(&r).more.contains_key(TASK));
-    let filing = k.obj(&k.refs(&r, "filings")[0]);
-    assert_eq!(filing.attrs["confirmedNote"], "new address asked for");
     assert_eq!(state(&k, &id), "returned");
 }
 
@@ -756,4 +768,76 @@ fn only_a_sent_letter_comes_back_and_only_by_operation() {
     assert_eq!(error_id(wrong), "post.wrong_type");
     let other = k.call("ben", "noteLetter", json!({ "returnOf": id }));
     assert_eq!(error_id(other), "post.not_permitted");
+}
+
+#[test]
+fn a_scan_of_a_returned_letter_leaves_the_channel() {
+    let k = office();
+    let id = sent(&k, "ben", one());
+    {
+        let mut s = k.state.borrow_mut();
+        s.put("scan-room", "base:Room", "post-scans", json!({}));
+        s.put("scans", "dms:Channel", "scan-room", json!({}));
+        s.link("base:Room.parent", "scan-room", "post-scans");
+        s.link("dms:Channel.channelRoom", "scans", "scan-room");
+        let more = &mut s.objects.get_mut("scans").unwrap().more;
+        let from = json!({ "from": "2026-12-01" });
+        more.insert("post:PostChannel".into(), from.as_object().unwrap().clone());
+        let made = json!({ "title": "Scan", "_createdAt": "2026-12-24T07:00:00Z" });
+        s.put("scan", DOCUMENT, "scan-room", made);
+        s.link("dms:Document.channel", "scan", "scans");
+    }
+    k.order_of("post:system", "takeIn", |h| {
+        dispatch(h, "takeIn", &json!({}))
+    })
+    .unwrap();
+    let r = k.refs("scan", "incomingLetter").remove(0);
+    let file = json!({ "incoming": r, "returnOf": id });
+    k.call("office", "fileLetter", file).unwrap();
+    assert_eq!(k.obj("scan").rooms, [room(&k, &id)]);
+    assert_eq!(k.obj(&r).more[TASK]["role"], "post:correspondent");
+    // a member who is not the sender ends it, with a note
+    let done = json!({ "incoming": r, "note": "new address asked for" });
+    k.call("rita", "confirmReceipt", done).unwrap();
+    let filing = k.obj(&k.refs(&r, "filings")[0]);
+    assert_eq!(filing.attrs["confirmedNote"], "new address asked for");
+    // undone after it was confirmed
+    let undo = json!({ "incoming": r, "reason": "another letter" });
+    k.call("rita", "undoFiling", undo).unwrap();
+    assert_eq!(k.obj("scan").rooms, ["scan-room"]);
+    assert_eq!(state(&k, &id), "sent");
+}
+
+#[test]
+fn a_closed_correspondence_takes_back_what_was_sent_from_it() {
+    let k = office();
+    let id = sent(&k, "ben", one());
+    let c = k.refs(&id, "correspondence").remove(0);
+    let closed = json!("2026-12-24");
+    let mut s = k.state.borrow_mut();
+    let attrs = &mut s.objects.get_mut(&c).unwrap().attrs;
+    attrs.insert("closedOn".into(), closed);
+    drop(s);
+    // but not from before it was sent
+    let early = json!({ "returnOf": id, "receivedOn": "2026-12-23" });
+    let early = k.call("office", "noteLetter", early);
+    assert_eq!(error_id(early), "post.before_sent");
+    assert!(k.all("post:Incoming").is_empty());
+    came_back(&k, &id);
+    assert_eq!(state(&k, &id), "returned");
+    // a returned letter is neither voided nor given another day
+    let void = on(&k, "office", "voidSent", &id, json!({ "reason": "x" }));
+    assert_eq!(error_id(void), "post.wrong_state");
+}
+
+#[test]
+fn nobody_else_writes_what_came_back() {
+    let k = office();
+    let id = sent(&k, "ben", one());
+    let r = came_back(&k, &id);
+    let unlink = json!([{ "op": "unlink", "id": r, "end": "returnOf", "target": id }]);
+    let day = json!([{ "op": "update", "id": id, "types": { OUTGOING: { "returnedOn": "2026-12-20" } } }]);
+    for op in [unlink, day] {
+        assert_eq!(error_id(k.plain("admin", op)), "post.line_reserved");
+    }
 }

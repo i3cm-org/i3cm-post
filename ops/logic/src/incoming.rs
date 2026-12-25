@@ -427,6 +427,20 @@ fn file_returned(
     Ok(json!({ "correspondence": correspondence, "opened": false, "unconfirmed": true }))
 }
 
+/// Other modules count with the day a letter came back, so it is no day before it was sent.
+fn not_before_sent(sent: &Value, day: Option<&str>) -> Result<(), String> {
+    let gone = attr_str(sent, OUTGOING, "sentOn");
+    if day >= gone {
+        return Ok(());
+    }
+    Err(error(
+        "post.before_sent",
+        "a letter does not come back before the day it was sent",
+        json!({ "receivedOn": day, "sentOn": gone }),
+        "correct receivedOn, or name the letter that really came back",
+    ))
+}
+
 /// Files a held line to a correspondence, with the sent letter if it is one that came back. Answers
 /// whether a correspondent has to confirm it.
 fn file_to(
@@ -442,7 +456,11 @@ fn file_to(
     if attrs(&target, CORRESPONDENCE).is_none() {
         return Err(wrong_type("correspondence", correspondence, CORRESPONDENCE));
     }
-    refuse_closed(correspondence, &target, &clock.today)?;
+    match back {
+        // what was sent before the correspondence was closed may still come back
+        Some((_, sent)) => not_before_sent(sent, attr_str(line, INCOMING, "receivedOn"))?,
+        None => refuse_closed(correspondence, &target, &clock.today)?,
+    }
 
     let asked = |view: &Value, t: &str| {
         attrs(view, t).and_then(|a| a.get("confirmReceipt")?.as_bool()) == Some(true)
@@ -617,6 +635,16 @@ pub fn confirm_receipt(host: &dyn Host, params: &Value) -> Result<Value, String>
             "ask a member of the correspondence",
         ));
     }
+    let confidential = attrs(&sys.get(&correspondence)?, CORRESPONDENCE)
+        .and_then(|a| a.get("confidential")?.as_bool());
+    if note.is_some() && confidential == Some(true) {
+        return Err(error(
+            "post.note_not_confidential",
+            "the post office would read the note",
+            json!({ "id": id }),
+            "confirm without a note and keep it in the correspondence",
+        ));
+    }
     let mut values = json!({ "confirmedAt": Clock::read(sys)?.now });
     if let Some(note) = note {
         values["confirmedNote"] = json!(note);
@@ -744,7 +772,7 @@ pub fn correct_line(host: &dyn Host, params: &Value) -> Result<Value, String> {
     }
     let mut ops = vec![];
     if let (Some(day), Some(back)) = (values.get("receivedOn"), one_ref(&line, "returnOf")) {
-        hold(sys, &back)?;
+        not_before_sent(&held(sys, &back)?, day.as_str())?;
         ops.push(
             json!({ "op": "update", "id": back, "types": { OUTGOING: { "returnedOn": day } } }),
         );

@@ -78,7 +78,9 @@ returns to it (`dms.frozen_in_channel`): file it first, freeze it afterwards.
 without a scan `noteLetter` takes `returnOf` in place of `from`. It goes to the correspondence it was
 sent from, and the sent letter becomes `returned` with the day in `returnedOn`. Its sender gets the task
 to see to it, or any correspondent if there is no sender or the sender does not read the
-correspondence. `confirmReceipt` ends the task, with a `note` on what was done. Undoing the filing makes the
+correspondence. `confirmReceipt` ends the task, with a `note` on what was done; the
+post office reads the note, so a confidential correspondence takes none. A closed correspondence still
+takes back what was sent from it. Undoing the filing makes the
 letter `sent` again.
 
 ## Outgoing letters
