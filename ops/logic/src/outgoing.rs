@@ -363,6 +363,17 @@ fn submit_one(
         ops.push(json!({ "op": "place", "id": new, "room": own }));
     }
     let id = created(&sys.order(&Value::Array(ops))?, &new)?;
+    // before the line carries a task, which the caller may not write
+    if !concerns.is_empty() {
+        if !host.may(&id, "write@post:Outgoing")? {
+            return Err(bad_params(
+                "concerns",
+                "only the account of a module names what a letter concerns",
+            ));
+        }
+        // as the caller, who must be able to read the objects; the module's account reads none
+        host.order(&concerns.iter().map(|c| link("about", &id, c)).collect())?;
+    }
     let todo = match sender.as_deref().filter(|_| confidential) {
         Some(who) => Todo {
             what: "Print letter and hand it in closed",
@@ -372,16 +383,6 @@ fn submit_one(
         None => SEND,
     };
     sys.order(&Value::Array(task(&id, &sys.get(&id)?, Some(todo))))?;
-    if !concerns.is_empty() {
-        if !host.may(&id, "write")? {
-            return Err(bad_params(
-                "concerns",
-                "only the account of a module names what a letter concerns",
-            ));
-        }
-        // as the caller, who must be able to read the objects; the module's account reads none
-        host.order(&concerns.iter().map(|c| link("about", &id, c)).collect())?;
-    }
     Ok(json!({ "id": id, "created": true, "state": "to_send", "correspondence": opened.id }))
 }
 
@@ -449,7 +450,7 @@ pub fn withdraw(host: &dyn Host, params: &Value) -> Result<Value, String> {
         sys.order(&Value::Array(ops))?;
         return Ok(json!({ "state": "stop" }));
     }
-    delete(sys, &id)?;
+    delete(sys, &id, &line)?;
     Ok(json!({ "state": "withdrawn" }))
 }
 
@@ -466,12 +467,17 @@ pub fn sort_out(host: &dyn Host, params: &Value) -> Result<Value, String> {
             "only a withdrawn letter is taken out; give this one back with rejectLetter",
         ));
     }
-    delete(sys, &id)?;
+    delete(sys, &id, &line)?;
     Ok(json!({ "state": "withdrawn" }))
 }
 
 /// A line without a number goes, with the copies made for it; its key is free again.
-fn delete(sys: &dyn Host, id: &str) -> Result<(), String> {
+fn delete(sys: &dyn Host, id: &str, line: &Value) -> Result<(), String> {
+    // the task goes first: `tasks` marks an open one with a type only it may delete
+    let done = task(id, line, None);
+    if !done.is_empty() {
+        sys.order(&Value::Array(done))?;
+    }
     let copies = all_ends(sys, id, "enclosures")?;
     let ops = std::iter::once(id)
         .chain(copies.iter().map(String::as_str))

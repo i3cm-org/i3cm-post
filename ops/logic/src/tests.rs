@@ -806,6 +806,9 @@ impl Handle<'_> {
                 self.live(&room)?;
                 let art = op["op"].as_str().unwrap();
                 for t in std::iter::once(&o.t).chain(o.more.keys()) {
+                    if t == "tasks:Open" {
+                        continue; // the kernel lets it pass, seen with recordSent
+                    }
                     k.need(&self.account, art, t, std::slice::from_ref(&room))?;
                 }
                 let mut guard = k.state.borrow_mut();
@@ -841,10 +844,17 @@ impl Handle<'_> {
                 }
                 let mut s = k.state.borrow_mut();
                 let more = &mut s.objects.get_mut(&id).unwrap().more;
+                // `tasks` marks an open task with a type of its own
                 if attach {
                     more.insert(t.into(), op["values"].as_object().unwrap().clone());
+                    if t == "tasks:Task" {
+                        more.insert("tasks:Open".into(), Map::new());
+                    }
                 } else {
                     more.remove(t);
+                    if t == "tasks:Task" {
+                        more.remove("tasks:Open");
+                    }
                 }
                 drop(s);
                 self.touch(&id);
@@ -1192,7 +1202,10 @@ impl Host for Handle<'_> {
                 lineage(&o.t).contains(&t) && self.kernel.holds(&self.account, art, &[t], &o.rooms)
             }
             None => {
-                self.kernel.holds(&self.account, art, &[&o.t], &o.rooms)
+                // `write` and `freeze` ask for each type the object carries
+                std::iter::once(&o.t)
+                    .chain(o.more.keys())
+                    .all(|t| self.kernel.holds(&self.account, art, &[t], &o.rooms))
                     && !(art == "freeze" && self.kernel.state.borrow().busy.contains(id))
             }
         })
