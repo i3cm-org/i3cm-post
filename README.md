@@ -11,14 +11,15 @@ correspondence with each person or company.
   it and records it as sent.
 
 It needs kernel 0.13, `tasks`, and `dms` 0.7.0-alpha.5 or later (the `dms` that comes with the
-kernel image is older: install a newer one first).
+kernel image is older: install a newer one first). On kernel 0.13.0-alpha.3 use `dms`
+0.7.0-alpha.9 or later.
 
 **State:** alpha; types and operations may still change, see [CHANGELOG.md](CHANGELOG.md). Every
 operation has unit tests. On kernel 0.13.0-alpha.1 with `tasks` 0.8.0-alpha.1 and `dms`
 0.7.0-alpha.5 these were tried as well: opening correspondences, changing readers, post channels,
 taking in scans, filing a scan and taking that back, letters that came back, numbering, correcting
-and voiding lines, the book of outgoing letters, suggestions and the views. All but the opening and
-changing of correspondences under load were tried on kernel 0.13.0-alpha.3 as well.
+and voiding lines, the book of outgoing letters, suggestions and the views. All of this was tried
+on kernel 0.13.0-alpha.3 with `dms` 0.7.0-alpha.9 as well.
 
 ## Operations
 
