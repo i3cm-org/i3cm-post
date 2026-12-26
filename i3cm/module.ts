@@ -268,8 +268,8 @@ export const schedules: ScheduleDef[] = [
 ];
 
 export const filters: Record<string, FilterDef> = {
-  /** Documents of a post channel, from its day on, that have no line in the book yet. */
-  toTakeIn: { type: "dms:Document", where: "_createdAt >= channel.from and incomingLetter.empty() and container.empty() and duplicateOf.empty()" },
+  /** Documents of a post channel, from its day on, that have no line in the book yet. A clone of a scan never arrived by post. */
+  toTakeIn: { type: "dms:Document", where: "_createdAt >= channel.from and incomingLetter.empty() and container.empty() and duplicateOf.empty() and clonedFrom.empty()" },
   /** Letters nobody has filed yet. */
   unfiled: { type: "post:Incoming", where: "state = 'unfiled'" },
   /** Scans to suggest a filing for: their line is not filed, their text is there, and nothing is suggested yet. */

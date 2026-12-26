@@ -1176,7 +1176,7 @@ impl Handle<'_> {
             (t, &filter["where"]),
             ("dms:Document", &json!("@post:toTakeIn"))
         );
-        assert!(MANIFEST.contains(r#"where: "_createdAt >= channel.from and incomingLetter.empty() and container.empty() and duplicateOf.empty()""#));
+        assert!(MANIFEST.contains(r#"where: "_createdAt >= channel.from and incomingLetter.empty() and container.empty() and duplicateOf.empty() and clonedFrom.empty()""#));
         let s = self.kernel.state.borrow();
         let from = |o: &Obj| {
             let channel = o.refs.get("channel")?.first()?;
@@ -1192,7 +1192,7 @@ impl Handle<'_> {
                 from(o).is_some_and(|f| o.attrs["_createdAt"].as_str().unwrap() >= f.as_str())
             })
             .filter(|(_, o)| {
-                ["incomingLetter", "duplicateOf"]
+                ["incomingLetter", "duplicateOf", "clonedFrom"]
                     .iter()
                     .all(|e| empty(o, e))
             })

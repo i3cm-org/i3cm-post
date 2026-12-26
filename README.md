@@ -103,8 +103,7 @@ correspondences, and attaches `post:Suggestion` to the line in an order of its o
 For a sender not known yet it gives `suggestedName` and `suggestedAddress` in place of the link. A
 suggestion files nothing. The post office accepts one by calling `fileLetter` with the correspondence
 it has seen in the suggestion, so a suggestion changed in the meantime sends no letter elsewhere.
-Filing or voiding a line takes the suggestion off. A suggestion whose correspondence was deleted is
-found by the filter again: link another correspondence to it, or detach it first. The agent does not read a letter that has been
+Filing or voiding a line takes the suggestion off. The agent does not read a letter that has been
 filed, but it reads the whole book of incoming letters, with senders, subjects and filings.
 Like everyone who may attach something to a line, it may also lock one in the kernel; until such a
 lock ends, the post office gets `lock.held`. Give the profile only to agents you trust with that.
@@ -140,6 +139,8 @@ with `about`; seen from your object that end is `outgoingPost`, so a filter of y
 `@post:returned` list lines. On the day of recording the post office may correct
 `sentOn` or void the line, which empties `sentOn`; from the next day on it stands,
 also when the letter never went: no operation corrects that yet. Do not freeze your object before the letter is sent.
+The line's reference `about` protects your object: the kernel refuses to delete it
+(`object.referenced`) until your module unlinks `about`.
 
 **Topics.** Whoever hands in the first letter with a topic decides who reads it. For topics several
 people use, let the post office open the correspondence first (`openCorrespondence`).

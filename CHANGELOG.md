@@ -38,4 +38,11 @@ The first version. It needs kernel 0.13.0-beta.1, `tasks` 0.8.0-alpha.3 and `dms
 - A letter recorded as sent by mistake is voided on the same day only.
 - Files uploaded by hand cannot be entered in the book of incoming letters yet.
 - There are no pages of its own beyond the views; the operations are called through the API.
+- The books protect what they name: a person, company, account or object named in a line, a filing or
+  a correspondence cannot be deleted (`object.referenced`), and no operation takes such a name out.
+- `withdraw` and `sortOut` delete the line and its copies. While something else refers to one of them
+  (a clone of a copy, a task that concerns it, a binder), the kernel refuses with `object.referenced`:
+  remove that reference first.
+- A clone of a scan gets no line of its own, unless someone unlinks `clonedFrom` from it while it is
+  still in the post channel.
 - No view shows letters all of whose readers are away, or correspondences nobody reads any more.
