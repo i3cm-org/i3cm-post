@@ -3,7 +3,7 @@
 All notable changes to the `post` module. Versions follow semantic versioning; pre-releases
 (`-alpha.N`, `-rc.N`) are steps towards the next version and are tagged as pre-releases.
 
-## 0.1.0-alpha.1 (unreleased)
+## 0.1.0-alpha.1 (2026-12-26)
 
 The first version. It needs kernel 0.13.0-beta.1, `tasks` 0.8.0-alpha.3 and `dms` 0.7.0-alpha.17 or later.
 
