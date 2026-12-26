@@ -250,7 +250,7 @@ pub fn guard_channel(host: &dyn Host, _params: &Value) -> Result<Value, String> 
 /// only to the module a channel belongs to.
 pub fn create_channel(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let manager = match settings::config(host)? {
-        Some(config) => host.may(&config, "write")?,
+        Some(config) => host.may(&config, "write@post:Config")?,
         None => false,
     };
     if !manager {

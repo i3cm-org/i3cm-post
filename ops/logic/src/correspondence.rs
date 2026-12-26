@@ -267,7 +267,7 @@ pub fn change_members(host: &dyn Host, params: &Value) -> Result<Value, String> 
     let sys = host.carrier(SYSTEM)?;
     let sys = sys.as_ref();
     let manager = match settings::config(host)? {
-        Some(config) => host.may(&config, "write")?,
+        Some(config) => host.may(&config, "write@post:Config")?,
         None => false,
     };
     let permitted = |members: &[String]| -> Result<(), String> {
