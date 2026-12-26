@@ -43,6 +43,8 @@ The first version. It needs kernel 0.13.0-beta.1, `tasks` 0.8.0-alpha.3 and `dms
 - `withdraw` and `sortOut` delete the line and its copies. While something else refers to one of them
   (a clone of a copy, a task that concerns it, a binder), the kernel refuses with `object.referenced`:
   remove that reference first.
+- A scan with a task or another module's type attached cannot be filed (`rights.denied`): `dms` does not
+  take such a document out of its channel yet. Take the task off first.
 - A clone of a scan gets no line of its own, unless someone unlinks `clonedFrom` from it while it is
   still in the post channel.
 - No view shows letters all of whose readers are away, or correspondences nobody reads any more.

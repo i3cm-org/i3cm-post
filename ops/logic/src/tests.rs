@@ -613,7 +613,9 @@ impl Kernel {
                         && r.arts
                             .iter()
                             .any(|x| x == art || (art == "read" && x == "write"))
-                        && r.types.iter().any(|x| types.contains(&x.as_str()))
+                        && r.types
+                            .iter()
+                            .any(|x| x == "*" || types.contains(&x.as_str()))
                     {
                         return true;
                     }

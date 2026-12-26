@@ -82,7 +82,9 @@ export const profiles: ProfileDef[] = [
    * counters, places a correspondence in its own room, and keeps both books with the tasks at their
    * lines. It makes the copies of the letters to be sent, deletes those withdrawn and freezes those sent. It grants
    * nothing. It makes the post channels; `dms` lets their documents go to a correspondence and back in
-   * its name, which takes `place` and `remove` there. Documents to be sent may lie anywhere, so they
+   * its name, which takes `place` and `remove` there. Both are held
+   * on every type, because the kernel asks for each type of the object moved, and anyone may have
+   * attached a task or another module's type to a letter. Documents to be sent may lie anywhere, so they
    * are read from the root down. At the root it reads
    * whom a correspondence is with, who its members are and to which groups the caller belongs.
    */
@@ -93,17 +95,15 @@ export const profiles: ProfileDef[] = [
     { sign: "+", art: ["read", "create", "write"], types: ["post:Incoming", "post:Filing", "post:Voided"], room: "post-in" },
     { sign: "+", art: ["read", "create", "write", "delete"], types: ["tasks:Task"], room: "post-in" },
     { sign: "+", art: ["read", "write", "delete"], types: ["post:Suggestion"], room: "post-in" },
-    { sign: "+", art: ["place"], types: ["post:Correspondence"], room: "post-letters" },
-    { sign: "+", art: ["place", "remove"], types: ["post:Incoming", "tasks:Task"], room: "post-letters" },
     { sign: "+", art: ["read", "create", "write", "delete"], types: ["post:Outgoing", "post:Proof", "post:Voided", "tasks:Task"], room: "post-out" },
-    { sign: "+", art: ["place", "delete"], types: ["post:Outgoing", "tasks:Task"], room: "post-letters" },
+    { sign: "+", art: ["delete"], types: ["post:Outgoing", "tasks:Task"], room: "post-letters" },
     { sign: "+", art: ["create", "write", "freeze"], types: ["dms:Document"], room: "post-dispatch" },
     { sign: "+", art: ["create", "write", "freeze"], types: ["dms:Document"], room: "post-letters" },
     { sign: "+", art: ["delete"], types: ["dms:Document", "dms:Rendition", "dms:UnpackAttempt", "dms:UnpackPendingFailure"], room: "post-dispatch" },
     { sign: "+", art: ["delete"], types: ["dms:Document", "dms:Rendition", "dms:UnpackAttempt", "dms:UnpackPendingFailure"], room: "post-letters" },
     { sign: "+", art: ["read"], types: ["dms:Document"], room: "root" },
-    { sign: "+", art: ["place", "remove"], types: ["dms:Document", "dms:Rendition", "dms:UnpackAttempt", "dms:UnpackPendingFailure"], room: "post-letters" },
-    { sign: "+", art: ["place", "remove"], types: ["dms:Document", "dms:Rendition", "dms:UnpackAttempt", "dms:UnpackPendingFailure"], room: "post-dispatch" },
+    { sign: "+", art: ["place", "remove"], types: ["*"], room: "post-letters" },
+    { sign: "+", art: ["place", "remove"], types: ["*"], room: "post-dispatch" },
     { sign: "+", art: ["create"], types: ["base:Room", "dms:Channel"], room: "post-scans" },
     { sign: "+", art: ["create", "write"], types: ["post:PostChannel"], room: "post-scans" },
     { sign: "+", art: ["read"], types: ["dms:Channel", "post:PostChannel"], room: "root" },
