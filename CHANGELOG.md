@@ -3,6 +3,14 @@
 All notable changes to the `post` module. Versions follow semantic versioning; pre-releases
 (`-alpha.N`, `-rc.N`) are steps towards the next version and are tagged as pre-releases.
 
+## Unreleased
+
+### Known limits
+
+- From `tasks` 0.8.0-alpha.4 on, `withdraw` and `sortOut` are refused (`tasks.open_task_hidden`) while
+  somebody else's open task is attached to a copy of the letter, and nothing changes. Close the task or
+  take it off first. While it is there, opening that copy in a view may answer `path.ambiguous`.
+
 ## 0.1.0-alpha.1 (2026-12-26)
 
 The first version. It needs kernel 0.13.0-beta.1, `tasks` 0.8.0-alpha.3 and `dms` 0.7.0-alpha.17 or later.

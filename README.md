@@ -19,7 +19,8 @@ operation has unit tests. On kernel 0.13.0-beta.1 with its `tasks` 0.8.0-alpha.3
 0.7.0-alpha.17 and 0.7.0-alpha.18 these were tried as well: opening correspondences, changing readers, post channels,
 taking in scans, filing a scan and taking that back, letters that came back, numbering, correcting
 and voiding lines, the book of outgoing letters, suggestions, the views, and what cannot be deleted
-or cloned.
+or cloned. The released package was tried on kernel 0.13.0-beta.2 (`tasks` 0.8.0-alpha.5, `dms`
+0.7.0-alpha.22) as well.
 
 ## Operations
 
