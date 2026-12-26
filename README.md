@@ -10,9 +10,9 @@ correspondence with each person or company.
 - **Outgoing letters.** Any module can hand in a letter. Whoever handles the post prints it, sends
   it and records it as sent.
 
-It needs kernel 0.13, `tasks`, and `dms` 0.7.0-alpha.5 or later (the `dms` that comes with the
-kernel image is older: install a newer one first). On kernel 0.13.0-alpha.3 use `dms`
-0.7.0-alpha.9 or later.
+It needs kernel 0.13.0-beta.1, `tasks` 0.8.0-alpha.3 (comes with the kernel image) and `dms`
+0.7.0-alpha.15 or later (the `dms` that comes with the kernel image is older: install a newer one
+first).
 
 **State:** alpha; types and operations may still change, see [CHANGELOG.md](CHANGELOG.md). Every
 operation has unit tests. On kernel 0.13.0-alpha.1 with `tasks` 0.8.0-alpha.1 and `dms`

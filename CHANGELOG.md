@@ -5,7 +5,7 @@ All notable changes to the `post` module. Versions follow semantic versioning; p
 
 ## 0.1.0-alpha.1 (unreleased)
 
-The first version. It needs kernel 0.13, `tasks` 0.8 and `dms` 0.7.0-alpha.5 or later.
+The first version. It needs kernel 0.13.0-beta.1, `tasks` 0.8.0-alpha.3 and `dms` 0.7.0-alpha.15 or later.
 
 ### Added
 
@@ -28,6 +28,9 @@ The first version. It needs kernel 0.13, `tasks` 0.8 and `dms` 0.7.0-alpha.5 or 
 - **Lines, correspondences and post channels** are deleted only by whoever may delete that type itself,
   in practice the tenant administrator (`post.delete_reserved`); the right to take back a suggestion
   or to clear the rejected cases of a channel is not enough.
+
+- **Nothing of the books can be cloned:** lines, filings, proofs, counters and correspondences refuse
+  the kernel's `clone` (`object.no_clone`).
 
 ### Known limits
 

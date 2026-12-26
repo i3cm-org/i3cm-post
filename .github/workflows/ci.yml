@@ -19,10 +19,10 @@ jobs:
       tag-runner: github
       rust-toolchain: stable
       typecat: true
-      kernel-ref: v0.13.0-alpha.1       # the kernel tag the module is built against
+      kernel-ref: v0.13.0-beta.1       # the kernel tag the module is built against
       module-deps: |
-        https://github.com/i3cm-org/i3cm-tasks/releases/download/v0.8.0-alpha.1/tasks-0.8.0-alpha.1.tar.gz a38512af2339568d29496038d4fa9569c7531e0040eedc3911ab0d8071331908
-        https://github.com/i3cm-org/i3cm-dms/releases/download/v0.7.0-alpha.5/dms-0.7.0-alpha.5.tar.gz cb69cd847073c99aacb8c05f982fc8a1a622334c8465faf7e68f127bed953b71
+        https://github.com/i3cm-org/i3cm-tasks/releases/download/v0.8.0-alpha.3/tasks-0.8.0-alpha.3.tar.gz 8ac35ffa7008070bb9ebfa6971aa59b7c1b97349b4658a9541a7354fbafe025e
+        https://github.com/i3cm-org/i3cm-dms/releases/download/v0.7.0-alpha.15/dms-0.7.0-alpha.15.tar.gz 1611e4489e47114deb2b19d27af77e6639dfd3dfd6f2f0965cb0717f4ad5e685
 
   release:
     needs: ci

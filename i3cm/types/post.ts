@@ -1,4 +1,4 @@
-import { ns, requires, noFreeze, movesWithHost, defaultView, indexed, searchable, partOf, unique, Ref, LocalDate, DateTime, Int, Enum, AnyObject } from "@i3cm/lib";
+import { ns, requires, noFreeze, notClonable, movesWithHost, defaultView, indexed, searchable, partOf, unique, Ref, LocalDate, DateTime, Int, Enum, AnyObject } from "@i3cm/lib";
 import { Carrier, Person, Company, Room, ModuleConfig } from "@i3cm/base";
 import { Document, Channel } from "@i3cm/dms";
 
@@ -8,7 +8,7 @@ import { Document, Channel } from "@i3cm/dms";
  * with a group in that room). Authorities, courts and associations are companies. Exactly one of
  * `withPerson` and `withCompany` is set. Made with the first letter, by the module only.
  */
-@ns("post") @noFreeze @defaultView({ icon: "correspondence.svg", views: ["post:correspondences", "post:myCorrespondences"] })
+@ns("post") @noFreeze @notClonable @defaultView({ icon: "correspondence.svg", views: ["post:correspondences", "post:myCorrespondences"] })
 export class Correspondence {
   /** The name shown, kept by the module: the correspondent's name ("Last, First" for a person) and the topic. */
   @indexed @searchable name!: string;
@@ -34,7 +34,7 @@ export class Correspondence {
  * A line in the book of incoming letters. It stays in the book when the letter itself moves to a
  * correspondence. `number` and `document` never change once set.
  */
-@ns("post") @noFreeze @defaultView({ icon: "incoming.svg", views: ["post:incoming", "post:toFile", "post:toConfirm"] })
+@ns("post") @noFreeze @notClonable @defaultView({ icon: "incoming.svg", views: ["post:incoming", "post:toFile", "post:toConfirm"] })
 export class Incoming {
   /** Such as `E-2027-0043`, given by the module. */
   @unique @indexed number!: string;
@@ -59,7 +59,7 @@ export class Incoming {
  * One filing of an incoming letter to a correspondence. Written by the module only and never
  * changed, only confirmed or undone; at most one filing of a letter is not undone.
  */
-@ns("post") @noFreeze
+@ns("post") @noFreeze @notClonable
 export class Filing {
   @partOf incoming!: Ref<Incoming, "filings">;
   correspondence!: Ref<Correspondence, "filings">;
@@ -80,7 +80,7 @@ export class Filing {
  * A line in the book of outgoing letters. Without `sentOn` the letter is still to be sent. Once
  * sent, the line keeps its number, correspondent, address, letter, way of sending and sender.
  */
-@ns("post") @noFreeze @defaultView({ icon: "outgoing.svg", views: ["post:outgoing", "post:toSend", "post:cameBack"] })
+@ns("post") @noFreeze @notClonable @defaultView({ icon: "outgoing.svg", views: ["post:outgoing", "post:toSend", "post:cameBack"] })
 export class Outgoing {
   /** Such as `A-2027-0017`, given by the module when the letter is recorded as sent. */
   @unique @indexed number?: string;
@@ -117,7 +117,7 @@ export class Outgoing {
 }
 
 /** The proof of sending of an outgoing letter. It proves sending or delivery, not legal receipt. */
-@ns("post") @noFreeze
+@ns("post") @noFreeze @notClonable
 export class Proof {
   @partOf outgoing!: Ref<Outgoing, "proofs">;
   @indexed trackingNumber?: string;
@@ -132,7 +132,7 @@ export class Proof {
 }
 
 /** The last number given in a book and year. Written by the module only. */
-@ns("post") @noFreeze
+@ns("post") @noFreeze @notClonable
 export class Counter {
   /** Book and year, such as `in-2027`. */
   @unique @indexed key!: string;

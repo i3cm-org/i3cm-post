@@ -5,7 +5,7 @@ import type { ProfileDef, FilterDef, CarrierDef, OperationDef, HookDef, Schedule
  * with each person or company. Rights come from rooms: every correspondence has a room of its own
  * below `post-letters`, read only by its correspondents.
  */
-export const module = { name: "post", requires: ["base", "tasks", "dms"], version: "0.1.0-alpha.1", minKernel: "0.13.0" };
+export const module = { name: "post", requires: ["base", "tasks", "dms"], version: "0.1.0-alpha.1", minKernel: "0.13.0-beta.1" };
 
 /**
  * - `post-scans`: the parent of the rooms of the post channels, where scans lie until they are filed;
