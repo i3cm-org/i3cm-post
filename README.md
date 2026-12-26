@@ -15,13 +15,11 @@ It needs kernel 0.13.0-beta.1, `tasks` 0.8.0-alpha.3 (comes with the kernel imag
 first).
 
 **State:** alpha; types and operations may still change, see [CHANGELOG.md](CHANGELOG.md). Every
-operation has unit tests. On kernel 0.13.0-alpha.1 with `tasks` 0.8.0-alpha.1 and `dms`
-0.7.0-alpha.5 these were tried as well: opening correspondences, changing readers, post channels,
+operation has unit tests. On kernel 0.13.0-beta.1 with its `tasks` 0.8.0-alpha.3 and `dms`
+0.7.0-alpha.15 these were tried as well: opening correspondences, changing readers, post channels,
 taking in scans, filing a scan and taking that back, letters that came back, numbering, correcting
-and voiding lines, the book of outgoing letters, suggestions and the views. All of this was tried
-on kernel 0.13.0-alpha.3 with `dms` 0.7.0-alpha.9 as well, and on kernel 0.13.0-alpha.4 with `tasks`
-0.8.0-alpha.2 and `dms` 0.7.0-alpha.13, and there with `tasks` 0.8.0-alpha.3 and `dms`
-0.7.0-alpha.15.
+and voiding lines, the book of outgoing letters, suggestions, the views, and what cannot be deleted
+or cloned.
 
 ## Operations
 
