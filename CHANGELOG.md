@@ -7,7 +7,7 @@ All notable changes to the `post` module. Versions follow semantic versioning; p
 
 ### Changed
 
-- Releases after 0.1.0-alpha.1 are signed with a key of their own (Ed25519 public key
+- Releases after 0.1.0-alpha.1 are signed with a new key (Ed25519 public key
   `138427136d0750917bec2be75e18ad69583a46c1b9bdec0ac9cb39688c434467`). An instance has to trust this key
   for `post` before it installs them; 0.1.0-alpha.1 keeps its old signature.
 
