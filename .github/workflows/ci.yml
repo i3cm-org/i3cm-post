@@ -37,6 +37,8 @@ jobs:
       package-sha256: ${{ needs.ci.outputs.package-sha256 }}
       package-artifact: ${{ needs.ci.outputs.package-artifact }}
       tuf-entry: false
+      # The key this module's releases are signed with; the release stops if the secret does not match.
+      signing-public-key: 138427136d0750917bec2be75e18ad69583a46c1b9bdec0ac9cb39688c434467
     secrets:
       I3CM_SIGNING_KEY: ${{ secrets.I3CM_SIGNING_KEY }}
       I3CM_REGISTRY_TOKEN: ${{ secrets.I3CM_REGISTRY_TOKEN }}
